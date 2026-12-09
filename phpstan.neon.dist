@@ -17,7 +17,9 @@ parameters:
         - tests
         - views
     bootstrapFiles:
-        - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php 
+        - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
+    scanFiles:
+        - vendor/wp-phpunit/wp-phpunit/includes/functions.php
     excludePaths:
         - tests/php/Fixture/views/broken-view.php
         # Fixtures for the architecture rules break those rules on purpose.

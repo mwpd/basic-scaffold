@@ -71,3 +71,47 @@ jobs:
         with:
           dependency-versions: ${{ matrix.dependencies }}
       - run: composer test
+
+  wp-integration:
+    name: WordPress smoke tests (PHP 8.3, single-site + multisite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      WP_CORE_DIR: /tmp/wordpress
+      WP_DB_NAME: wordpress_test
+      WP_DB_USER: root
+      WP_DB_PASS: root
+      WP_DB_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: mysqli
+          coverage: none
+      - uses: ramsey/composer-install@v4
+        with:
+          dependency-versions: locked
+      - name: Download WordPress core
+        run: |
+          mkdir -p "$WP_CORE_DIR"
+          curl -fsSL https://wordpress.org/latest.tar.gz | tar -xz --strip-components=1 -C "$WP_CORE_DIR"
+      - name: Run WordPress smoke tests (single-site)
+        run: composer test:wp
+      - name: Run WordPress smoke tests (multisite)
+        env:
+          WP_MULTISITE: "1"
+        run: composer test:wp

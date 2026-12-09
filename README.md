@@ -99,8 +99,9 @@ The reasoning behind all of this is written down in the
 
 ```sh
 composer install
-composer test   # unit, integration and architecture tests
-composer lint   # PHPCS, PHPStan and Psalm, plus the PHPStan rule tests
+composer test     # unit, integration and architecture tests
+composer lint     # PHPCS, PHPStan and Psalm, plus the PHPStan rule tests
+composer test:wp  # opt-in smoke tests against real WordPress core (needs WP_CORE_DIR and MySQL)
 ```
 
 The architecture rules check that new code follows the

@@ -19,6 +19,7 @@ material.
 | `src/SampleSubsystem/`, `views/` | Example services and templates that a generated plugin replaces, apart from `views/query-monitor-registration.php`, the template of the optional Query Monitor panel in `src/Infrastructure/QueryMonitor/`. |
 | `assets/` | The sample services' stylesheet and script, shipped as they are, without a build step. |
 | `tests/php/Unit`, `tests/php/Integration` | PHPUnit suites. Both use Brain Monkey; neither needs a WordPress install. |
+| `tests/php/WordPress`, `tests/wordpress/` | Opt-in `wp-integration` smoke suite running against real WordPress core via `wp-phpunit`. |
 | `tests/php/Fixture/` | Test doubles and view fixtures. |
 | `tests/php/Architecture/`, `tests/php/PHPStan/` | Architecture rules: the `architecture` suite, PHPStan rules, their tests and fixtures. |
 
@@ -27,6 +28,7 @@ material.
 ```sh
 composer install
 composer test               # unit + integration + architecture
+composer test:wp            # opt-in smoke tests against real WordPress core (WP_CORE_DIR + MySQL; WP_MULTISITE=1 for multisite)
 composer lint               # phpcs, phpstan (level max), psalm (level 2), PHPStan rule tests
 composer phpcs:fix          # auto-fix coding standards
 vendor/bin/rector --dry-run # rule sets up to PHP 7.4, code quality, style

@@ -22,6 +22,11 @@
 		<testsuite name="phpstan-rules">
 			<directory suffix="Test.php">tests/php/PHPStan</directory>
 		</testsuite>
+		<!-- Smoke tests against a real WordPress core install and database
+		     via wp-phpunit. Run with composer test:wp (or WP_MULTISITE=1). -->
+		<testsuite name="wp-integration">
+			<directory suffix="Test.php">tests/php/WordPress</directory>
+		</testsuite>
 	</testsuites>
 	<coverage processUncoveredFiles="true">
 		<include>
