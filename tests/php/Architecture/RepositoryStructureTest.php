@@ -47,6 +47,138 @@ final class RepositoryStructureTest extends TestCase {
 		$this->assertNoProblems( $this->plugin_checks()->check_citations_resolve() );
 	}
 
+	public function test_the_documentation_php_examples_are_valid(): void {
+		$this->assertNoProblems( $this->plugin_checks()->check_doc_examples() );
+	}
+
+	public function test_it_reports_unknown_plugin_symbols_in_documentation(): void {
+		$namespace = $this->repository()->get_namespace();
+		$problems  = $this->repository()
+			->write(
+				'src/PriorityTrait.php',
+				$this->php(
+					'declare( strict_types=1 );',
+					'',
+					'namespace NAMESPACE;',
+					'',
+					'trait PriorityTrait {',
+					'	public static function get_priority(): int { return 10; }',
+					'}'
+				)
+			)
+			->write(
+				'src/BaseService.php',
+				$this->php(
+					'declare( strict_types=1 );',
+					'',
+					'namespace NAMESPACE;',
+					'',
+					'abstract class BaseService {',
+					"	public const HOOK_PREFIX = 'acme.';",
+					'	public function register(): void {}',
+					'}'
+				)
+			)
+			->write(
+				'src/SampleService.php',
+				$this->php(
+					'declare( strict_types=1 );',
+					'',
+					'namespace NAMESPACE;',
+					'',
+					'final class SampleService extends BaseService {',
+					'	use PriorityTrait;',
+					'	public function handle(): void {}',
+					'}'
+				)
+			)
+			->write(
+				'docs/symbols.md',
+				implode(
+					"\n",
+					[
+						'Valid: `SampleService::handle()`, `SampleService::register()`,',
+						'`SampleService::get_priority()`, `SampleService::HOOK_PREFIX`, `SampleService::class`.',
+						'External ignored: `Services::get()`, `WP_Dependencies::add()`, `Unknown::CONST_NAME`.',
+						'Broken: `SampleService::missing_method()` and `SampleService::MISSING_CONST`.',
+					]
+				)
+			)
+			->checks()
+			->check_citations_resolve();
+
+		$this->assertProblems(
+			[
+				[
+					'[architecture.citationsResolve] docs/symbols.md cites SampleService::missing_method(),'
+						. " but method missing_method() does not exist on {$namespace}\\SampleService.",
+					'Update the symbol name in the documentation or restore the missing member.',
+				],
+				[
+					'[architecture.citationsResolve] docs/symbols.md cites SampleService::MISSING_CONST,'
+						. " but constant MISSING_CONST does not exist on {$namespace}\\SampleService.",
+					'Update the symbol name in the documentation or restore the missing member.',
+				],
+			],
+			$problems
+		);
+	}
+
+	public function test_it_reports_invalid_php_examples_in_documentation(): void {
+		$rule     = '[' . RuleManifest::DOC_EXAMPLES_VALID . ']';
+		$problems = $this->repository()
+			->write(
+				'docs/examples.md',
+				implode(
+					"\n",
+					[
+						'```php',
+						'final class ValidTraitService implements Service, Delayed {',
+						'	use DefaultRegistrationPriority;',
+						"	public static function get_registration_action(): string { return 'init'; }",
+						'}',
+						'```',
+						'',
+						'```php',
+						'final class ValidPriorityService implements Service, Delayed {',
+						"	public static function get_registration_action(): string { return 'init'; }",
+						'	public static function get_registration_priority(): int { return 20; }',
+						'}',
+						'```',
+						'',
+						'```php',
+						'final class MissingPriorityService implements Service, Delayed {',
+						"	public static function get_registration_action(): string { return 'init'; }",
+						'}',
+						'```',
+						'',
+						'```php',
+						'final class BrokenSyntax {',
+						'	public function nope( {',
+						'}',
+						'```',
+					]
+				)
+			)
+			->checks()
+			->check_doc_examples();
+
+		$this->assertProblems(
+			[
+				[
+					"{$rule} docs/examples.md:16 declares MissingPriorityService implementing Delayed"
+						. ' without get_registration_priority() or DefaultRegistrationPriority.',
+					'Add use DefaultRegistrationPriority; or declare get_registration_priority()',
+				],
+				[
+					"{$rule} docs/examples.md:22 has a fenced php example that is not valid PHP",
+					'Fix the syntax so readers can copy the example without errors.',
+				],
+			],
+			$problems
+		);
+	}
+
 	public function test_it_reports_broken_documentation_citations_with_full_messages(): void {
 		$problems = $this->repository()
 			->write( 'target.txt', "First.\nLast.\n" )

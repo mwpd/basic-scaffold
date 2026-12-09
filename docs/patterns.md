@@ -336,6 +336,8 @@ in that request. Whether it has depends on how the plugin was activated.
 ```php
 final class BookPostType implements Service, Registerable, Delayed, Activateable, Deactivateable {
 
+	use DefaultRegistrationPriority; // Registers at priority 10 on the action.
+
 	public static function get_registration_action(): string {
 		return 'init';
 	}
@@ -567,7 +569,9 @@ public function __construct( ViewFactory $view_factory ) {
 }
 
 // … and asks it for a fresh view each time it renders.
-echo $this->view_factory->create( 'views/test-backend-service' )->render( [ … ] );
+public function render(): void {
+	echo $this->view_factory->create( 'views/test-backend-service' )->render( [ /* … */ ] );
+}
 ```
 
 ```php
@@ -602,7 +606,9 @@ public function __construct( Injector $injector ) {
 }
 
 // … later, once per use:
-$report = $this->injector->make( Report::class );
+public function generate_report(): void {
+	$report = $this->injector->make( Report::class );
+}
 ```
 
 Never bind `Injector` in the composition root's bindings or the plugin bindings
@@ -617,8 +623,9 @@ $plugin = new BasicScaffoldPlugin( true, $custom_injector );
 
 **Proven by:** `src/SampleSubsystem/SampleBackendService.php:66-72` and
 `:109-126`, `src/Infrastructure/View/TemplatedViewFactory.php:39` and `:90-111`,
-bound at `src/BasicScaffoldPlugin.php:130`. The injector is made injectable at
-`src/Infrastructure/ServiceBasedPlugin.php:1168-1171`, proven by
+bound at `src/BasicScaffoldPlugin.php:130`. The injector is made injectable in
+`ServiceBasedPlugin::register_services()` at
+`src/Infrastructure/ServiceBasedPlugin.php:1278-1281`, proven by
 `tests/php/Unit/ServiceBasedPluginTest.php:1013-1061`.
 
 **Rules:** `architecture.newOnlyWhereAllowed`, `architecture.noServiceLocator`;
@@ -802,7 +809,7 @@ own:
 - **It hands out more than services.** Next to the registered services, the
   container holds the injector that builds their collaborators, under
   `mwpd.basic_scaffold.injector`
-  (`src/Infrastructure/ServiceBasedPlugin.php:1174-1177`), so outside code could
+  (`ServiceBasedPlugin::register_services()`, `src/Infrastructure/ServiceBasedPlugin.php:1296-1299`), so outside code could
   call `bind()`, `share()` or `delegate()` on it, which
   `architecture.noServiceLocator` forbids even the plugin's own subsystems.
 - **Whether a service is there depends on the moment.** `get()` throws
@@ -870,8 +877,9 @@ render, and only the plugin's own views reach it, including a theme's
 overrides of them, never a theme's other files or another plugin. See
 [I need a template to ask for more than its context](#i-need-a-template-to-ask-for-more-than-its-context).
 
-**Proven by:** the configuration filters at
-`src/Infrastructure/ServiceBasedPlugin.php:1230-1233` and `:1691-1772`, and
+**Proven by:** the configuration filters in `ServiceBasedPlugin::resolve_services()`
+(`src/Infrastructure/ServiceBasedPlugin.php:1365-1368`) and
+`ServiceBasedPlugin::configure_injector()` (`:2205-2286`), and
 `tests/php/Unit/ServiceBasedPluginTest.php:899-921`, where a filter added
 after the plugin was constructed, as a plugin loaded later would add it,
 takes effect at `plugins_loaded`.
@@ -1004,8 +1012,8 @@ public function __construct(
 ```
 
 **Proven by:** `src/Infrastructure/View/SimpleView.php:95-106`, and the
-injector and container defaults of `ServiceBasedPlugin`
-(`src/Infrastructure/ServiceBasedPlugin.php:270-302`).
+injector and container defaults of `ServiceBasedPlugin::__construct()`
+(`src/Infrastructure/ServiceBasedPlugin.php:364-406`).
 
 **Rules:** `architecture.newOnlyWhereAllowed` allows `new` in exactly this
 shape: a nullable parameter typed to an interface the default implements.
@@ -1084,7 +1092,7 @@ calls on typed `Renderable` or `View` objects when printing from services.
 ## I need a template to ask for more than its context
 
 **What people reach for:** WordPress or plugin functions called straight from
-the template, a global helper or `Plugin::instance()` lookup, or one "helpers"
+the template, a global helper or `MyPlugin::instance()` lookup, or one "helpers"
 object that every template can reach.
 
 **Why not here:** [principle 5](design-principles.md#5-one-composition-root-builds-the-object-graph)
