@@ -1,13 +1,13 @@
 # Architecture rules
 
-The [design principles](design-principles.md) describe how the scaffold is
-built. The rules on this page turn the parts of them that a tool can check into
-checks that fail as soon as code breaks them, in the editor, in
-`composer lint` and in CI.
+The [design principles](design-principles.md) define how this scaffold is
+designed. The rules on this page turn every mechanically checkable principle
+into an automated check that fails immediately in your editor, in
+`composer lint`, and in CI.
 
-They exist for whoever extends the scaffold next, person or coding agent. A
-failure does not only say that a rule was broken. It says what to do instead,
-and links to the principle and to the rule's entry below.
+These checks serve both human contributors and coding agents. A failure does
+not merely complain: it tells you **what broke**, **what to do instead**, and
+**which principle and pattern explain why**.
 
 ## Running the checks
 
@@ -22,102 +22,98 @@ composer api:snapshot          # regenerate the infrastructure API listing after
 ```
 
 CI also runs `php -n scripts/check-bundled-autoloader.php` on PHP 7.4 in a
-checkout without `vendor/`, before installing any dependencies. This loads every
-class, interface and trait under `src/` directly through the bundled autoloader,
-independently of the bootstrap's Composer detection (#10).
+clean checkout without `vendor/` before installing dev dependencies. This
+proves every class, interface, and trait under `src/` loads through the bundled
+autoloader alone, independent of Composer detection (#10).
 
 ## How the rules are built
 
-Each rule lives at the cheapest level that can see what it checks:
+Each rule runs at the cheapest layer that can inspect what it checks:
 
-| Level | Mechanism | Where |
+| Layer | Mechanism | Location |
 | --- | --- | --- |
-| Code | PHPStan rules, run with the rest of the static analysis | `tests/php/PHPStan/Rule/` |
-| Repository and composition root | PHPUnit tests in the `architecture` suite | `tests/php/Architecture/` |
+| Code | PHPStan rules running alongside static analysis | `tests/php/PHPStan/Rule/` |
+| Repository and composition root | PHPUnit checks in the `architecture` suite | `tests/php/Architecture/` |
 
-Every rule has an identifier such as `architecture.finalByDefault` and one
-entry in `tests/php/Architecture/RuleManifest.php`. The entry ties the
-identifier to the principle it enforces, to its section on this page and,
-where one applies, to the [pattern](patterns.md) that meets the need the
-rejected code was after.
+Every rule has a dotted identifier (such as `architecture.finalByDefault`) and
+a single entry in `tests/php/Architecture/RuleManifest.php`. That manifest ties
+the identifier to its principle, its section on this page, and the matching
+recipe in [docs/patterns.md](patterns.md).
 
-Every failure has the same three parts:
+Every failure follows the same three-part format:
 
-1. **What is wrong, and where**, naming the class or file.
-2. **What to do instead.**
-3. **Why, how and what exactly**: the principle, the pattern when there is
-   one, and the rule's section on this page. PHPStan shows this part as the
-   tip under the error.
+1. **What failed and where:** names the exact class or file.
+2. **What to do instead:** states the expected pattern directly.
+3. **Why and where to read more:** links to the principle, pattern, and
+   catalogue entry (shown as a PHPStan tip below the error).
 
 ## When a rule stops you
 
-Change the code so it follows the rule. The message says how, and
-[docs/patterns.md](patterns.md) shows the scaffold's way of meeting the need
-the code was after, with examples that pass the checks.
+Fix the code to satisfy the rule. The error message states how, and
+[docs/patterns.md](patterns.md) provides working examples that pass every check.
 
-Never silence an architecture rule with an inline `@phpstan-ignore`, an
-`ignoreErrors` entry or a baseline. If the rule is wrong for a real case, open
-an issue with `needs: decision` that names the case. Exceptions the maintainer
-accepts become configuration under `parameters.architecture` in
-`phpstan.neon.dist`, where they stay visible and reviewed.
+Do not silence an architecture rule with inline `@phpstan-ignore`, an
+`ignoreErrors` entry, or a baseline. Those weaken the contract and hide drift.
+If a rule genuinely misfires on a valid case, open an issue with
+`needs: decision` describing the scenario. Approved exceptions belong in
+`parameters.architecture` inside `phpstan.neon.dist`, where they stay explicit
+and reviewable.
 
 ## Configuration
 
-The rules read the plugin's namespace and their allowances from
-`parameters.architecture` in `phpstan.neon.dist`. A plugin generated from the
-scaffold renames the namespaces there together with its own namespace, and
-the rules follow.
+The rules read the plugin's namespace and explicit allowances from
+`parameters.architecture` in `phpstan.neon.dist`. When a generated plugin
+renames its namespace there, every rule automatically targets the new namespace.
 
-| Setting | Meaning |
+| Setting | Purpose |
 | --- | --- |
-| `namespace` | The plugin's root namespace. Rules only look at code inside it. |
-| `excludedNamespaces` | Parts of that namespace that are not plugin code, such as the tests. |
+| `namespace` | Root plugin namespace. Rules inspect code inside this namespace only. |
+| `excludedNamespaces` | Sub-namespaces excluded from plugin checks (such as tests). |
 
-Settings that belong to one rule are listed in its section.
+Rule-specific settings are documented under each rule below.
 
-The checks of the repository's structure read the PSR-4 roots from
-`composer.json` and the test suites from `phpunit.xml.dist`. What those files
-cannot tell, such as the main plugin file and the view template directories,
-`RepositoryLayout` in `tests/php/Architecture/` declares.
+Repository-level checks read PSR-4 roots from `composer.json` and test suites
+from `phpunit.xml.dist`. Paths those files do not express (the bootstrap file
+and view template directories) live in `RepositoryLayout` under
+`tests/php/Architecture/`.
 
 ## Adding a rule
 
-1. Add an entry to `RuleManifest`: identifier, principle and its anchor in
-   `docs/design-principles.md`, the configuration key, what checks it
-   (`checked_by`: the PHPStan rule classes, or the test methods of the
-   architecture suite), and fixed phrases of its messages (`signatures`),
-   which let the suppression check recognize ignores aimed at it. When a
-   section of `docs/patterns.md` shows how to meet the need the rule
-   protects, name its anchor as `pattern`, and list the rule under that
-   section's **Rules**; add a section if the need is new and recurs.
-2. Write the rule in `tests/php/PHPStan/Rule/`, using the identifier and
-   `RuleManifest::get_explanation()` as the tip, or write the check as a test
-   in `tests/php/Architecture/`.
-3. Test a PHPStan rule with PHPStan's `RuleTestCase` against fixtures in
-   `tests/php/PHPStan/Fixture/`: one that breaks the rule, with the full
-   message asserted, and one for each case it allows. Fixtures that refer to
-   each other's classes need one class per file, following PSR-4, because
-   PHPStan's test case only finds classes it can autoload.
-4. Register it in `tests/php/PHPStan/rules.neon`, and put its settings under
-   `parameters.architecture` in `phpstan.neon.dist`.
-5. Add its section below, and link each pattern that lists the rule under
-   its **Fix**. `RuleManifestTest` fails until the section exists, and
-   `RuleRegistrationTest` until the rule and its patterns lead to each other.
+1. **Register in `RuleManifest`:** add the identifier, principle and anchor in
+   `docs/design-principles.md`, configuration key, checker reference
+   (`checked_by`: PHPStan rule classes or architecture test methods), and fixed
+   message phrases (`signatures`) so suppression checks catch targeted ignores.
+   When a recipe in `docs/patterns.md` addresses the underlying need, set its
+   anchor in `pattern` and list the rule under that pattern's **Rules** (adding
+   a new pattern section if needed).
+2. **Implement the check:** add a PHPStan rule under `tests/php/PHPStan/Rule/`
+   using the manifest constant and `RuleManifest::get_explanation()` for the
+   tip, or add an architecture test under `tests/php/Architecture/`.
+3. **Add fixture tests:** test PHPStan rules with `RuleTestCase` against
+   fixtures in `tests/php/PHPStan/Fixture/` (at least one failing case asserting
+   the full message, plus passing cases for every allowed form). Give each
+   cross-referenced fixture class its own PSR-4 file so PHPStan autoloads it.
+4. **Wire configuration:** register the rule in `tests/php/PHPStan/rules.neon`
+   and add its settings under `parameters.architecture` in `phpstan.neon.dist`.
+5. **Document the rule:** add its `###` section below and link any matching
+   pattern under **Fix** / **Pattern**. `RuleManifestTest` fails until the
+   section exists, and `RuleRegistrationTest` fails until the rule and pattern
+   point to each other.
 
-The tree must pass a new rule without a baseline. Fix what it finds, or file
-the findings as their own issues and land the rule after them.
+Every new rule must pass cleanly across the repository without a baseline. Fix
+existing violations first, or file them as separate issues and land the rule
+after them.
 
-PHPStan rules build on PHPStan 2 and prefer the classes and methods it tags
-`@api`, which its backward compatibility promise covers. Psalm 5 crashes when
-it loads a PHPStan 2 class, and it loads every class a scanned file references.
-So `tests/php/PHPStan/` stays out of Psalm's scan, and any other file names
-PHPStan classes, including the rules, by string rather than with `::class`, as
-`RuleManifest` does.
+Note on PHPStan vs. Psalm compatibility: PHPStan rules target PHPStan 2 (and
+prefer its `@api` surface). Because Psalm 5 runs on php-parser 4 and crashes
+when loading PHPStan 2 classes, `tests/php/PHPStan/` stays outside Psalm's scan,
+and other files (including `RuleManifest`) reference PHPStan rule classes as
+strings instead of `::class`.
 
 ## What each principle is checked by
 
-Not everything a principle asks for can be checked mechanically. This table
-says which rules enforce each principle, and what stays with review.
+Not every design goal can be verified statically. This matrix separates what
+runs mechanically from what remains in code review:
 
 | Principle | Checked by | Reviewed by hand |
 | --- | --- | --- |
@@ -611,10 +607,10 @@ recognize the rendering method as automatically escaped.
 
 **Checks:** expressions printed with `echo`, `<?=` or `print` in production
 view directories escape every `$this->raw( … )` occurrence, every unescaped
-non-escaping function call, and every variable derived from them — including
+non-escaping function call, and every variable derived from them (including
 direct assignments, compound and destructuring assignments, `foreach` key and
-value variables, closure `use` captures, properties and array items. Each
-diagnostic names the template file, output line and escaping function family.
+value variables, closure `use` captures, properties, and array items). Each
+diagnostic names the template file, output line, and escaping function family.
 
 **Allows:** property reads (`$this->plugin`), presenter calls (`$this->title()`)
 and `render_partial()` calls on `$this` (which `TemplateScope` escapes or
@@ -886,6 +882,8 @@ A deliberate policy change needs a maintainer ruling on an issue with
 **Principle:** [4. SOLID at the top, WordPress at the edges](design-principles.md#4-solid-at-the-top-wordpress-at-the-edges),
 whose dependency inversion this keeps, and [5. One composition root builds the object graph](design-principles.md#5-one-composition-root-builds-the-object-graph).
 
+![Four-tier dependency direction diagram showing Composition Root wiring Feature Subsystems, Infrastructure Interfaces, Concrete Infrastructure, and Exceptions, with Feature Subsystems blocked from depending on Concrete Infrastructure](images/dependency-layers.jpg)
+
 **Checks:** which layer of the plugin a class, interface or trait may depend
 on, counting every class it mentions: in its file's imports, in code, in
 native types and in any documentation tag, such as `@var`, `@throws` or
@@ -1068,12 +1066,12 @@ and [the core idea](design-principles.md#the-core-idea-complexity-that-grows-lin
 of a service that decides once where it acts.
 
 **Checks:** in a feature subsystem, `add_action()`, `add_filter()`,
-`remove_action()` and `remove_filter()` — whether called directly as WordPress
-functions or as methods on a value typed to `hooks.boundary` (`Hooks` and its
-implementations) — are only called directly in `register()`, `activate()` or
-`deactivate()` of a class implementing `Registerable`, `Activateable` or
-`Deactivateable`, or in a method of one of the scoped lifecycle interfaces,
-such as `activate_site()` of `SiteActivateable`.
+`remove_action()`, and `remove_filter()` (whether called directly as WordPress
+functions or as methods on a value typed to `hooks.boundary`, meaning `Hooks`
+and its implementations) are only called directly in `register()`, `activate()`,
+or `deactivate()` of a class implementing `Registerable`, `Activateable`, or
+`Deactivateable`, or in a method of one of the scoped lifecycle interfaces
+(such as `activate_site()` of `SiteActivateable`).
 
 **Allows:** the infrastructure, which orchestrates the lifecycle, and the
 composition root. A closure, even one created in `register()`, is a callback
