@@ -145,7 +145,7 @@ labels, readiness, the lifecycle, and filing found work.
 - `triage-issues` prepares issues for unattended work; `work-issue` takes one
   pickable issue through to a merged PR. Both live in `.agents/skills/`.
 - Before writing code against an issue, read it and its epic, and **verify
-  that its `file:line` citations still point at what it claims**.
+  that its file and symbol citations still point at what it claims**.
 - **Work found mid-session gets filed, not fixed and not forgotten.** An issue
   with no acceptance criteria is a note, so it does not get `agent-ready`.
 - Commits and PR titles are plain imperative sentences, matching the existing

@@ -30,15 +30,17 @@ gh issue create --repo "$REPO" \
   --label "type: fix" --label "area: infrastructure" --label "priority: p2"
 ```
 
-The body follows `.github/ISSUE_TEMPLATE/task.yml`: **Context** (with real
-`file:line` pointers), **Scope**, **Out of scope**, **Acceptance criteria**,
+The body follows `.github/ISSUE_TEMPLATE/task.yml`: **Context** (with repo-relative
+file paths and semantic symbol pointers), **Scope**, **Out of scope**, **Acceptance criteria**,
 **Verification**, and **Impact on generated plugins**. An issue missing any of
 those is not `agent-ready`.
 
 Four rules decide whether the issue is still usable six weeks from now:
 
-1. **Cite the code.** `src/Infrastructure/ServiceBasedPlugin.php:253`, not "the
-   service registration". A reader should never start by searching.
+1. **Cite the code semantically.** `ServiceBasedPlugin::register_services()` in
+   `src/Infrastructure/ServiceBasedPlugin.php`, not "the service registration"
+   and not volatile line numbers. A reader should never start by searching, and
+   unrelated edits should not stale the citation.
 2. **Write the out-of-scope section first.** It is the section that stops a
    one-file change becoming a refactor.
 3. **Make every acceptance criterion checkable by someone else.** "Works
@@ -128,7 +130,7 @@ The list is candidates, not proof. Check open PRs for one already referencing
 the issue before claiming it. Then:
 
 1. Read the issue, its epic, and every link in both.
-2. **Verify the `file:line` citations still point at what the issue claims.**
+2. **Verify the file and symbol citations still point at what the issue claims.**
    Correct the body if they have drifted.
 3. Work the acceptance criteria one at a time. A fix's test is shown failing
    before the change.

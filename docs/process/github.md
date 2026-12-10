@@ -113,9 +113,9 @@ with a dated note rather than leaving a reader to reconcile the thread.
 2. **Check it against the [design principles](../design-principles.md).** A
    task that contradicts one was filed wrong: say so on the issue and add
    `needs: decision` rather than implementing it.
-3. **Confirm the context is still true.** Issue bodies cite `file:line`. Code
-   moves. Verify before building on a citation, and correct the issue if it has
-   drifted.
+3. **Confirm the context is still true.** Issue bodies cite files and symbols
+   (`ClassName::method()` in `src/...`). Code moves. Verify before building on
+   a citation, and correct the issue if it has drifted.
 4. **Work the acceptance criteria, not the title.** A fix's test is shown
    failing before the change.
 5. **Stay inside the scope.** Something genuinely necessary that the issue did

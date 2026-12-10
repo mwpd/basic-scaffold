@@ -73,7 +73,7 @@ These checks enforce the hard rules in [AGENTS.md](../AGENTS.md#hard-rules) and
 | `architecture.infrastructureApiSnapshot` | Reviewed public/protected signature snapshot of `src/Infrastructure/` | [infrastructureApiSnapshot](architecture-rules.md#architectureinfrastructureapisnapshot) |
 | `architecture.testsAreDiscovered` | Every `*Test.php` and concrete test case belongs to a PHPUnit suite | [testsAreDiscovered](architecture-rules.md#architecturetestsarediscovered) |
 | `architecture.samplesAreTested` | Every sample class and production view is referenced by unit/integration tests | [samplesAreTested](architecture-rules.md#architecturesamplesaretested) |
-| `architecture.citationsResolve` | Doc `path:line` citations and plugin-class `Class::symbol` references resolve | [citationsResolve](architecture-rules.md#architecturecitationsresolve) |
+| `architecture.citationsResolve` | Doc citations use semantic file paths and plugin symbols (no brittle line numbers) | [citationsResolve](architecture-rules.md#architecturecitationsresolve) |
 | `architecture.docExamplesValid` | Fenced PHP examples in docs parse cleanly and satisfy `Delayed` | [docExamplesValid](architecture-rules.md#architecturedocexamplesvalid) |
 | `architecture.noSuppression`, `suppressionsAreNamed`, `gatesAtStrength`, `everyPathAnalysed` | Quality gates stay at full strength and cover all paths | [Rules](architecture-rules.md#rules) |
 
