@@ -609,7 +609,7 @@ public function __construct( Injector $injector ) {
 	$this->injector = $injector;
 }
 
-// … later, once per use:
+// … later, once per use (passing runtime arguments by parameter name when needed):
 public function generate_report(): void {
 	$report = $this->injector->make( Report::class );
 }
@@ -1015,9 +1015,14 @@ public function __construct(
 }
 ```
 
-**Proven by:** `SimpleView::__construct()` (`src/Infrastructure/View/SimpleView.php`), and the
+**Proven by:** `SimpleView::__construct()` (`src/Infrastructure/View/SimpleView.php`),
+`SimpleInjector::make()` (`src/Infrastructure/Injector/SimpleInjector.php`), and the
 injector and container defaults of `ServiceBasedPlugin::__construct()`
-(`src/Infrastructure/ServiceBasedPlugin.php`).
+(`src/Infrastructure/ServiceBasedPlugin.php`). Both direct construction and
+`SimpleInjector::make()` fall back to the declared default when an optional
+interface parameter is unconfigured, while explicit bindings, delegations,
+shared entries, or arguments passed to `make()` / `bind_argument()` take
+precedence and propagate failures from configured construction.
 
 **Rules:** `architecture.newOnlyWhereAllowed` allows `new` in exactly this
 shape: a nullable parameter typed to an interface the default implements.

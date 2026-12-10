@@ -165,7 +165,12 @@ the built-in implementation as the fallback:
   which hand theirs on to the views they create.
 
 The fallback is the only place the default is named. Callers never have to
-repeat it, and swapping it never requires touching the class.
+repeat it, and swapping it never requires touching the class. `SimpleInjector`
+honors the same contract: an unconfigured optional interface or abstract-class
+parameter uses its declared default (typically `null`) so the constructor's
+built-in fallback runs both for direct construction and through the injector,
+while an explicit binding, delegation, shared entry, or argument override takes
+precedence and propagates any failure in configured construction.
 
 A collaborator only has a default when there is an obvious one. Where the
 plugin root is has none the infrastructure could know: it is computed once

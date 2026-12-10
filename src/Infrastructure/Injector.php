@@ -35,6 +35,10 @@ interface Injector extends Service {
 	/**
 	 * Make an object instance out of an interface or class.
 	 *
+	 * Direct arguments apply by parameter name to scalar, untyped, and typed
+	 * collaborator parameters of the requested class before bindings or
+	 * autowiring.
+	 *
 	 * @param class-string         $interface_or_class Interface or class to make an object
 	 *                                                 instance out of.
 	 * @param array<string, mixed> $arguments          Optional. Additional arguments to pass
@@ -79,6 +83,9 @@ interface Injector extends Service {
 
 	/**
 	 * Delegate instantiation of an interface or class to a callable.
+	 *
+	 * The callable receives the resolved class name, and may also accept the
+	 * injector and any direct arguments passed to make().
 	 *
 	 * @param class-string $interface_or_class Interface or class to delegate the
 	 *                                     instantiation of.
