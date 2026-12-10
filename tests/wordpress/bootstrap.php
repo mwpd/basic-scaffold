@@ -2,13 +2,16 @@
 /**
  * PHPUnit bootstrap for the wp-integration suite running against WordPress core.
  *
- * Uses the installed wp-phpunit/wp-phpunit harness and loads basic-scaffold.php
- * on muplugins_loaded so the real bootstrap and hook pipeline execute.
+ * Uses the installed wp-phpunit/wp-phpunit harness and loads the plugin
+ * bootstrap declared by RepositoryLayout on muplugins_loaded so the real
+ * bootstrap and hook pipeline execute.
  *
  * @package MWPD\BasicScaffold
  */
 
 declare( strict_types=1 );
+
+use MWPD\BasicScaffold\Tests\Architecture\RepositoryLayout;
 
 $mwpd_repo_root    = dirname( __DIR__, 2 );
 $mwpd_wp_phpunit   = $mwpd_repo_root . '/vendor/wp-phpunit/wp-phpunit';
@@ -58,13 +61,13 @@ require_once $mwpd_wp_phpunit . '/includes/functions.php';
 
 \tests_add_filter(
 	'muplugins_loaded',
-	static function () use ( $mwpd_repo_root ): void {
+	static function (): void {
 		/**
 		 * Load the real plugin bootstrap inside WordPress's plugin loading phase.
 		 *
 		 * @psalm-suppress UnresolvableInclude
 		 */
-		require_once $mwpd_repo_root . '/basic-scaffold.php';
+		require_once RepositoryLayout::of_plugin()->get_bootstrap();
 	}
 );
 
