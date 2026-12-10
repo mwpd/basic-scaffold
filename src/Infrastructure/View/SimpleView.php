@@ -26,17 +26,12 @@ use MWPD\BasicScaffold\Infrastructure\View;
 use MWPD\BasicScaffold\Infrastructure\ViewFactory;
 use MWPD\BasicScaffold\Infrastructure\Service\DebugMode;
 use MWPD\BasicScaffold\Infrastructure\Service\WordPressDebugMode;
-use stdClass;
 use Throwable;
 
 /**
  * A simplified implementation of a renderable view object.
- *
- * This extends stdClass to get around a deprecation notice in PHP 8.2.
- *
- * @see https://php.watch/versions/8.2/dynamic-properties-deprecated#stdClass
  */
-class SimpleView extends stdClass implements View {
+class SimpleView implements View {
 
 	/**
 	 * Extension to use for view files.

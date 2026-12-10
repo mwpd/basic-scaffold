@@ -13,7 +13,6 @@ declare( strict_types=1 );
 
 namespace MWPD\BasicScaffold\Infrastructure;
 
-use stdClass;
 use MWPD\BasicScaffold\Exception\FailedToLoadView;
 use MWPD\BasicScaffold\Exception\InvalidPath;
 
@@ -28,8 +27,6 @@ use MWPD\BasicScaffold\Exception\InvalidPath;
  * available as properties of the '$this' variable. There, '$this' is not the
  * view itself but a TemplateScope, which offers escaped properties, isset(),
  * raw() and render_partial(), and nothing of the view's internals.
- *
- * @phpstan-require-extends stdClass
  */
 interface View extends Renderable {
 

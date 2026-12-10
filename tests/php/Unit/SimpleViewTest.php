@@ -10,7 +10,10 @@ use MWPD\BasicScaffold\Exception\InvalidContextProperty;
 use MWPD\BasicScaffold\Exception\InvalidPath;
 use MWPD\BasicScaffold\Exception\InvalidPresenterMethod;
 use MWPD\BasicScaffold\Exception\InvalidViewConfiguration;
+use MWPD\BasicScaffold\Infrastructure\Presenter;
 use MWPD\BasicScaffold\Infrastructure\Service\DebugMode;
+use MWPD\BasicScaffold\Infrastructure\View;
+use MWPD\BasicScaffold\Infrastructure\View\EmptyView;
 use MWPD\BasicScaffold\Infrastructure\View\SimpleView;
 use MWPD\BasicScaffold\Infrastructure\View\SimpleViewFactory;
 use MWPD\BasicScaffold\Infrastructure\View\ViewConfiguration;
@@ -19,6 +22,7 @@ use MWPD\BasicScaffold\Tests\ViewHelper;
 use Error;
 use LogicException;
 use PHPUnit\Framework\MockObject\MockObject;
+use ReflectionClass;
 use RuntimeException;
 use stdClass;
 
@@ -754,6 +758,38 @@ final class SimpleViewTest extends TestCase {
 
 		$this->assertFalse( $debug_mode, 'Debug mode should throw.' );
 		$this->assertSame( '', $result );
+	}
+
+	public function test_views_do_not_require_or_extend_std_class(): void {
+		$simple_view = $this->make_view( 'tests/php/Fixture/views/plugin/static-view.php' );
+		$empty_view  = new EmptyView();
+		$custom_view = new class() implements View {
+
+			public function render( array $context = [], ?Presenter $presenter = null ): string {
+				return '<p>custom</p>';
+			}
+
+			public function render_partial(
+				string $path,
+				?array $context = null,
+				?Presenter $presenter = null
+			): string {
+				return '';
+			}
+
+			public function raw( $property ) {
+				return null;
+			}
+
+			public function __get( string $property ) {
+				return '';
+			}
+		};
+
+		$this->assertFalse( ( new ReflectionClass( $simple_view ) )->getParentClass() );
+		$this->assertFalse( ( new ReflectionClass( $empty_view ) )->getParentClass() );
+		$this->assertFalse( ( new ReflectionClass( $custom_view ) )->getParentClass() );
+		$this->assertSame( '<p>custom</p>', $custom_view->render() );
 	}
 
 	/**
