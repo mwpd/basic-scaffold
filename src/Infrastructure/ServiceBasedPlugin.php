@@ -2496,32 +2496,50 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	/**
 	 * Get where the plugin's assets are served from.
 	 *
-	 * The default is the URL of the main file's directory, with the main
-	 * file's Version header as the version of every asset that does not set
-	 * its own (principle 3: the plugin already knows its main file). The
-	 * plugin only asks once a request has an asset to load. A composition root
-	 * that serves its assets from somewhere else, such as a CDN, returns its
-	 * own location here.
+	 * The default is the URL of the main file's directory, with get_version()
+	 * (or, when empty, the main file's Version header) as the version of every
+	 * asset that does not set its own (principle 3: the plugin already knows
+	 * its main file). The plugin only asks once a request has an asset to load.
+	 * A composition root that serves its assets from somewhere else, such as a
+	 * CDN, returns its own location here.
 	 *
 	 * Falling back to the WordPress version would bust no cache when the
 	 * plugin is updated, so a missing header is a mistake. Without a main
 	 * file, this fails with InvalidConfiguration, like every other feature
 	 * that needs it.
 	 *
-	 * @throws InvalidAsset If the main file has no Version header.
+	 * @throws InvalidAsset If neither get_version() nor the main file supplies a version.
 	 *
 	 * @return AssetLocation Where the plugin's assets are served from.
 	 */
 	protected function get_asset_location(): AssetLocation {
 		$main_file = $this->get_valid_main_file( HasAssets::class );
-		$headers   = \get_file_data( $main_file, [ 'Version' => 'Version' ] );
-		$version   = $headers['Version'] ?? '';
+		$version   = $this->get_version();
 
 		if ( '' === $version ) {
-			throw InvalidAsset::for_missing_version( $main_file );
+			$headers = \get_file_data( $main_file, [ 'Version' => 'Version' ] );
+			$version = $headers['Version'] ?? '';
+
+			if ( '' === $version ) {
+				throw InvalidAsset::for_missing_version( $main_file );
+			}
 		}
 
 		return new AssetLocation( \plugins_url( '', $main_file ), $version );
+	}
+
+	/**
+	 * Get the plugin version used as the default asset version.
+	 *
+	 * When empty (the default), get_asset_location() reads the "Version"
+	 * header from the main plugin file. Overriding this in the composition
+	 * root avoids reading the main file from disk on every request that
+	 * enqueues an asset, because OPcache serves the compiled class from memory.
+	 *
+	 * @return string Plugin version, or an empty string to read the main file header.
+	 */
+	protected function get_version(): string {
+		return '';
 	}
 
 	/**

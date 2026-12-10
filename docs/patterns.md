@@ -276,10 +276,13 @@ also depend on the state of the request, such as whether the post being shown
 is outdated.
 
 - **Where the files are served from** comes from the main file: its directory
-  URL, and its `Version` header as the version of every asset that sets none
-  with `with_version()`. A missing header is an `InvalidAsset`, never a silent
-  fallback. To serve the assets from elsewhere, such as a CDN, return your own
-  `AssetLocation` from `get_asset_location()` in the composition root.
+  URL, and `get_version()` in the composition root (falling back to the main
+  file's `Version` header when empty) as the version of every asset that sets
+  none with `with_version()`. Overriding `get_version()` avoids reading the
+  main file from disk on every request; a missing version when neither supplies
+  one is an `InvalidAsset`, never a silent fallback. To serve the assets from
+  elsewhere, such as a CDN, return your own `AssetLocation` from
+  `get_asset_location()` in the composition root.
 - **A few lines of CSS** can be printed inline with `Style::inline()`, which
   saves a request and can still be dequeued by its handle.
 - **Scripts** can be `in_footer()`, `deferred()` or `async()`. WordPress before
@@ -299,7 +302,7 @@ is outdated.
 singular views) and `src/SampleSubsystem/SampleBackendService.php:75-93` (a
 deferred script on admin screens), the orchestration in
 `src/Infrastructure/ServiceBasedPlugin.php:1925-2131` with its defaults at
-`:2496-2547`, and
+`:2496-2565`, and
 `tests/php/Unit/AssetLoadingTest.php` with `tests/php/Integration/SampleAssetsTest.php`.
 
 **Rules:** `architecture.prefixedNames` checks the handle where a service
@@ -1262,7 +1265,7 @@ a plugin, usually to its slug. Themes that already override the plugin's
 views move their files into that directory: a file directly in the theme's
 `views/` folder is no longer picked up.
 
-**Proven by:** `src/BasicScaffoldPlugin.php:326-337`, and
+**Proven by:** `src/BasicScaffoldPlugin.php:340-351`, and
 `tests/php/Unit/TemplatedViewFactoryTest.php`, which shows that a bare theme
 `views/` file is not selected and that two override directories do not see
 each other's files.

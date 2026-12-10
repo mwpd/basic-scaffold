@@ -30,6 +30,8 @@ final class TestAssetPlugin extends ServiceBasedPlugin {
 
 	private string $main_file = self::MAIN_FILE;
 
+	private string $version = '';
+
 	/**
 	 * @param array<string,class-string> $services  Services, in registration order.
 	 * @param AssetRequests              $requests  Recorder the services receive.
@@ -65,6 +67,12 @@ final class TestAssetPlugin extends ServiceBasedPlugin {
 		return $this;
 	}
 
+	public function with_version( string $version ): self {
+		$this->version = $version;
+
+		return $this;
+	}
+
 	protected function get_service_classes(): array {
 		return $this->services;
 	}
@@ -85,5 +93,9 @@ final class TestAssetPlugin extends ServiceBasedPlugin {
 
 	protected function get_main_file(): string {
 		return $this->main_file;
+	}
+
+	protected function get_version(): string {
+		return $this->version;
 	}
 }

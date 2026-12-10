@@ -244,6 +244,7 @@ Infrastructure\ServiceBasedPlugin::protected function get_main_file(): string
 Infrastructure\ServiceBasedPlugin::protected function get_service_classes(): array
 Infrastructure\ServiceBasedPlugin::protected function get_shared_instances(): array
 Infrastructure\ServiceBasedPlugin::protected function get_uninstall_callback(): ?array
+Infrastructure\ServiceBasedPlugin::protected function get_version(): string
 Infrastructure\ServiceBasedPlugin::protected function instantiate_service( $class_name ): Infrastructure\Service
 Infrastructure\ServiceBasedPlugin::protected function maybe_register_service( string $id, string $class_name ): void
 Infrastructure\ServiceBasedPlugin::protected function maybe_resolve( $value )

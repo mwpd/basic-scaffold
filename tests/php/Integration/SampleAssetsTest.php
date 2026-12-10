@@ -42,25 +42,9 @@ final class SampleAssetsTest extends TestCase {
 		Functions\when( 'did_action' )->alias( static fn( string $action ): bool => $action === 'wp' );
 		Functions\when( 'plugins_url' )->justReturn( self::PLUGIN_URL );
 
-		// Read the header from the real main file, as WordPress would.
-		Functions\when( 'get_file_data' )->alias(
-			/**
-			 * @param array<string,string> $headers Headers to read, by key.
-			 * @return array<string,string> Header values, by key.
-			 */
-			static function ( string $file, array $headers ): array {
-				$contents = implode( '', (array) file( $file ) );
-				$values   = [];
-
-				foreach ( $headers as $key => $name ) {
-					$header         = preg_quote( is_string( $name ) ? $name : '', '/' );
-					$pattern        = '/^[ \t\/*#@]*' . $header . ':(.*)$/mi';
-					$values[ $key ] = preg_match( $pattern, $contents, $match ) ? trim( $match[1] ) : '';
-				}
-
-				return $values;
-			}
-		);
+		// The composition root supplies its version directly so runtime
+		// requests do not read basic-scaffold.php from disk.
+		Functions\expect( 'get_file_data' )->never();
 
 		$actions = [
 			'wp_enqueue_scripts',
@@ -91,7 +75,27 @@ final class SampleAssetsTest extends TestCase {
 			self::PLUGIN_URL . '/assets/css/sample-loop-service.css',
 			$this->url_of( $this->assets->enqueued[0] )
 		);
-		$this->assertSame( '0.1.0', $this->assets->locations[0]->get_version( null ), 'From the main file\'s header.' );
+		$this->assertSame(
+			'0.1.0',
+			$this->assets->locations[0]->get_version( null ),
+			'From BasicScaffoldPlugin::get_version().'
+		);
+	}
+
+	public function test_the_composition_root_version_matches_the_plugin_file_header(): void {
+		$contents = implode( '', (array) file( self::PLUGIN_ROOT . '/basic-scaffold.php' ) );
+		$matched  = preg_match( '/^[ \t\/*#@]*Version:(.*)$/mi', $contents, $match );
+
+		$this->assertSame( 1, $matched, 'basic-scaffold.php must declare a Version header.' );
+
+		$this->request( false, true );
+		$this->run_action( 'wp_enqueue_scripts' );
+
+		$this->assertSame(
+			trim( $match[1] ),
+			$this->assets->locations[0]->get_version( null ),
+			'BasicScaffoldPlugin::get_version() must stay in sync with the Version header in basic-scaffold.php.'
+		);
 	}
 
 	public function test_no_style_loads_on_an_archive_where_the_loop_service_is_not_needed(): void {
