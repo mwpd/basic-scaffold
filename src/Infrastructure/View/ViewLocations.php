@@ -34,6 +34,13 @@ final class ViewLocations {
 	private array $locations;
 
 	/**
+	 * Canonical location prefixes with trailing directory separator, resolved once per instance.
+	 *
+	 * @var list<string>|null
+	 */
+	private ?array $canonical_prefixes = null;
+
+	/**
 	 * Instantiate a ViewLocations object.
 	 *
 	 * @param array<string> $locations Directories views may be loaded from.
@@ -59,8 +66,8 @@ final class ViewLocations {
 			throw InvalidPath::from_path( $path );
 		}
 
-		foreach ( $this->locations as $location ) {
-			if ( $this->is_inside( $canonical_path, $location ) ) {
+		foreach ( $this->get_canonical_prefixes() as $prefix ) {
+			if ( 0 === \strpos( $canonical_path, $prefix ) ) {
 				return $canonical_path;
 			}
 		}
@@ -69,25 +76,32 @@ final class ViewLocations {
 	}
 
 	/**
-	 * Check whether a canonical path lies inside a location.
+	 * Resolve and cache the canonical prefix for every existing location.
 	 *
-	 * @param string $canonical_path Canonical path to check.
-	 * @param string $location       Location the path should be inside of.
-	 *
-	 * @return bool Whether the path lies inside the location.
+	 * @return list<string> Canonical prefixes, each ending with DIRECTORY_SEPARATOR.
 	 */
-	private function is_inside( string $canonical_path, string $location ): bool {
-		$canonical_location = \realpath( $location );
-
-		// A location that does not exist cannot contain anything.
-		if ( false === $canonical_location ) {
-			return false;
+	private function get_canonical_prefixes(): array {
+		if ( null !== $this->canonical_prefixes ) {
+			return $this->canonical_prefixes;
 		}
 
-		// Compare against the location with a trailing separator, so that a
-		// sibling such as `views-other` does not pass as being inside `views`.
-		$prefix = \rtrim( $canonical_location, '/\\' ) . DIRECTORY_SEPARATOR;
+		$prefixes = [];
 
-		return 0 === \strpos( $canonical_path, $prefix );
+		foreach ( $this->locations as $location ) {
+			$canonical_location = \realpath( $location );
+
+			// A location that does not exist cannot contain anything.
+			if ( false === $canonical_location ) {
+				continue;
+			}
+
+			// Compare against the location with a trailing separator, so that a
+			// sibling such as `views-other` does not pass as being inside `views`.
+			$prefixes[] = \rtrim( $canonical_location, '/\\' ) . DIRECTORY_SEPARATOR;
+		}
+
+		$this->canonical_prefixes = $prefixes;
+
+		return $this->canonical_prefixes;
 	}
 }

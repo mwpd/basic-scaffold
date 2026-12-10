@@ -56,6 +56,15 @@ final class TemplatedViewFactory implements Service, ViewFactory {
 	private ?ViewConfiguration $configuration;
 
 	/**
+	 * Prototype views keyed by relative path, cloned on repeat create() calls
+	 * to avoid repeating filesystem lookups and realpath() confinement on the
+	 * same factory instance.
+	 *
+	 * @var array<string, TemplatedView>
+	 */
+	private array $views = [];
+
+	/**
 	 * Instantiate a TemplatedViewFactory object.
 	 *
 	 * @param array<string>      $locations     Locations to use unchanged, or empty for defaults on first use.
@@ -88,12 +97,23 @@ final class TemplatedViewFactory implements Service, ViewFactory {
 	 * @throws Throwable If the view could not be created (in debug mode).
 	 */
 	public function create( string $relative_path ): View {
+		if ( isset( $this->views[ $relative_path ] ) ) {
+			return clone $this->views[ $relative_path ];
+		}
+
 		try {
 			if ( $this->locations === [] ) {
 				$this->locations = $this->get_default_locations( $relative_path );
 			}
 
-			return new TemplatedView( $relative_path, $this, $this->locations, $this->debug_mode );
+			$this->views[ $relative_path ] = new TemplatedView(
+				$relative_path,
+				$this,
+				$this->locations,
+				$this->debug_mode
+			);
+
+			return clone $this->views[ $relative_path ];
 		} catch ( Throwable $throwable ) {
 			/*
 			 * A view that cannot be created, for example because no location
