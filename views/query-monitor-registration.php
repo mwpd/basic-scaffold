@@ -50,6 +50,10 @@ $describe_evidence = static function ( RegistrationRecord $record ): string {
 		$evidence[] = 'Not needed in this request';
 	}
 
+	if ( [] === $evidence && RegistrationRecord::FAILED === $record->get_state() ) {
+		$evidence[] = 'Failed during registration';
+	}
+
 	return implode( '; ', $evidence );
 };
 ?>

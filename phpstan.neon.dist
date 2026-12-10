@@ -180,6 +180,7 @@ parameters:
                 - MWPD\BasicScaffold\Infrastructure\Asset\AssetPath
                 - MWPD\BasicScaffold\Infrastructure\Asset\Script
                 - MWPD\BasicScaffold\Infrastructure\Asset\Style
+                - MWPD\BasicScaffold\Infrastructure\Failure\FailureSite
                 # A read-only wrapper around the registration log, like the
                 # lazy service wrapper above.
                 - MWPD\BasicScaffold\Infrastructure\Registration\ReadOnlyRegistrationReport
@@ -362,3 +363,6 @@ parameters:
                 # Registers and enqueues the handles declared above.
                 assets:
                     - MWPD\BasicScaffold\Infrastructure\Asset\WordPressAssets
+                # Fires the plugin's prefixed failure_contained diagnostic action.
+                hooks:
+                    - MWPD\BasicScaffold\Infrastructure\Failure\WordPressExceptionBoundary

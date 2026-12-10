@@ -1174,13 +1174,22 @@ a named constructor that states the cause, and pass a caught exception on as
 the previous one. Where control goes back to WordPress, catch it: loud with
 debug mode on, degrade gracefully with it off.
 
-The view system is where the scaffold does this today. The view catches a
-failing template, throws in debug mode and renders nothing in production; the
-view factories do the same for a view they cannot create, and hand out an
-`EmptyView` in production. An exception from anywhere else, such as a
-service's own code in a hook callback or its registration, is not caught yet:
-it reaches WordPress whether debug mode is on or off. That boundary is open in
-#143.
+The infrastructure applies this boundary across service registration, asset
+loading and view rendering:
+
+- **Registration and assets** route through `ExceptionBoundary`
+  (`WordPressExceptionBoundary`), which rethrows the original `Throwable`
+  unchanged in debug mode and fires the prefixed
+  `mwpd.basic_scaffold.failure_contained` action (passing the `Throwable` and
+  a `FailureSite`) before degrading gracefully in production. A failing service
+  is isolated and skipped together with its dependents so unrelated services
+  keep running; activation, deactivation and uninstall propagate failures in
+  both modes on purpose.
+- **Views** catch template and factory failures locally, throwing in debug mode
+  and returning `EmptyView` or `''` in production.
+
+Direct WordPress callbacks registered by individual services remain outside
+this stage until the `Hooks` collaborator (#143) wraps them.
 
 ```php
 final class FailedToFindPost extends RuntimeException implements BasicScaffoldException {

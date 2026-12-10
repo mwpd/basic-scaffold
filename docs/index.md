@@ -82,6 +82,7 @@ These checks enforce the hard rules in [AGENTS.md](../AGENTS.md#hard-rules) and
 
 - Bootstrap and composition root: `basic-scaffold.php`, `src/BasicScaffoldPlugin.php`, `src/BasicScaffoldPluginFactory.php`, `src/BasicScaffoldUninstallHook.php`
 - Core orchestration: `src/Infrastructure/ServiceBasedPlugin.php`
+- Runtime exception boundary: `src/Infrastructure/ExceptionBoundary.php`, `src/Infrastructure/Failure/WordPressExceptionBoundary.php`, `src/Infrastructure/Failure/FailureSite.php`
 - DI & container: `src/Infrastructure/Injector/SimpleInjector.php`, `src/Infrastructure/ServiceContainer/SimpleServiceContainer.php`
 - Views & presenters: `src/Infrastructure/View/SimpleView.php`, `src/Infrastructure/View/TemplatedViewFactory.php`, `src/Infrastructure/View/SimpleTemplateScope.php`
 - Assets: `src/Infrastructure/Asset/WordPressAssets.php`, `src/Infrastructure/Asset/Style.php`, `src/Infrastructure/Asset/Script.php`

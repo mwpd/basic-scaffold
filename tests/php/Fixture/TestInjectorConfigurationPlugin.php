@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MWPD\BasicScaffold\Tests\Fixture;
 
+use MWPD\BasicScaffold\Infrastructure\ExceptionBoundary;
 use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\ServiceBasedPlugin;
 
@@ -38,20 +39,22 @@ final class TestInjectorConfigurationPlugin extends ServiceBasedPlugin {
 	 * @param array<class-string|callable>              $shared_instances Shared instances.
 	 * @param array<array<string,mixed>>                $arguments        Argument bindings.
 	 * @param array<class-string,callable>              $delegations      Delegations.
-	 * @param Injector|null                            $injector        Optional. Injector to use.
+	 * @param Injector|null                             $injector           Optional. Injector to use.
+	 * @param ExceptionBoundary|null                    $exception_boundary Optional. Runtime exception boundary.
 	 */
 	public function __construct(
 		array $bindings = [],
 		array $shared_instances = [],
 		array $arguments = [],
 		array $delegations = [],
-		?Injector $injector = null
+		?Injector $injector = null,
+		?ExceptionBoundary $exception_boundary = null
 	) {
 		$this->bindings         = $bindings;
 		$this->shared_instances = $shared_instances;
 		$this->arguments        = $arguments;
 		$this->delegations      = $delegations;
-		parent::__construct( true, $injector );
+		parent::__construct( true, $injector, null, null, null, null, null, $exception_boundary );
 	}
 
 	protected function get_bindings(): array {

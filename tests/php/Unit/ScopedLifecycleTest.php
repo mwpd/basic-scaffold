@@ -552,12 +552,12 @@ final class ScopedLifecycleTest extends TestCase {
 	 */
 	public function test_a_custom_injector_without_a_factory_is_rejected_for_scoped_services(): void {
 		Multisite::single_site()->install();
-		$plugin = new TestLifecyclePlugin(
+		$plugin = ( new TestLifecyclePlugin(
 			[ 'site' => SiteLifecycleService::class ],
 			$this->recorder,
 			null,
 			new SimpleInjector()
-		);
+		) )->with_debug_mode( $this->debug_mode( true ) );
 
 		$this->expectException( InvalidConfiguration::class );
 		$this->expectExceptionMessage(

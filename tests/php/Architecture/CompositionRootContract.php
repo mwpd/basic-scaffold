@@ -18,6 +18,8 @@ use Brain\Monkey\Functions;
 use MWPD\BasicScaffold\Infrastructure\Activateable;
 use MWPD\BasicScaffold\Infrastructure\Deactivateable;
 use MWPD\BasicScaffold\Infrastructure\Delayed;
+use MWPD\BasicScaffold\Infrastructure\ExceptionBoundary;
+use MWPD\BasicScaffold\Infrastructure\Failure\WordPressExceptionBoundary;
 use MWPD\BasicScaffold\Infrastructure\HasDependencies;
 use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\Injector\SimpleInjector;
@@ -706,6 +708,12 @@ final class CompositionRootContract {
 		$configured = $configured->delegate(
 			RegistrationReport::class,
 			static fn(): RegistrationReport => $report
+		);
+
+		$boundary   = new WordPressExceptionBoundary( '' );
+		$configured = $configured->delegate(
+			ExceptionBoundary::class,
+			static fn(): ExceptionBoundary => $boundary
 		);
 
 		$property->setValue( $plugin, $configured );

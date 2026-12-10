@@ -30,7 +30,8 @@ namespace MWPD\BasicScaffold\Infrastructure\Registration;
  *   and the actions the plugin waits for until they can be;
  * - skipped: nothing when Conditional::is_needed() said no, or the dependency
  *   that cannot be registered when the plugin dropped the service;
- * - failed: the dependency that made the registration fail;
+ * - failed: the dependency that made the registration fail, or nothing when
+ *   the service itself failed during registration;
  * - registered: nothing.
  */
 final class RegistrationRecord {
@@ -58,8 +59,8 @@ final class RegistrationRecord {
 	public const WAITING_FOR_DEPENDENCIES = 'waiting-for-dependencies';
 
 	/**
-	 * The dependencies of the service can never be met, and the plugin is
-	 * about to throw FailedToResolveDependencies.
+	 * The dependencies of the service can never be met, or the service itself
+	 * failed while registering (is_needed(), instantiation, or register()).
 	 */
 	public const FAILED = 'failed';
 
@@ -194,6 +195,17 @@ final class RegistrationRecord {
 	 */
 	public static function failed( string $service_id, string $class_name, string $dependency_id ): self {
 		return new self( $service_id, $class_name, self::FAILED, [], [ $dependency_id ] );
+	}
+
+	/**
+	 * Record a service that threw during registration (is_needed(),
+	 * instantiation, or register()).
+	 *
+	 * @param string $service_id Identifier of the service.
+	 * @param string $class_name Class the declaration resolved to.
+	 */
+	public static function failed_during_registration( string $service_id, string $class_name ): self {
+		return new self( $service_id, $class_name, self::FAILED, [], [] );
 	}
 
 	/**
