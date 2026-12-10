@@ -736,9 +736,10 @@ protected function get_shared_instances(): array {
 The one exception is the plugin itself, which WordPress needs to reach from
 outside the object graph: see the next section.
 
-**Proven by:** `src/BasicScaffoldPlugin.php:212-222` is where shared instances
-are declared; `Injector::share()` (`src/Infrastructure/Injector.php:78`) is
-what the plugin calls for each one.
+**Proven by:** `src/BasicScaffoldPlugin.php:212-229` shares stateless and
+request-scoped collaborators (`ViewFactory`, `ViewConfiguration`, `DebugMode`,
+`MainLoop`, `PostHeader`); `Injector::share()` (`src/Infrastructure/Injector.php:78`)
+is what the plugin calls for each one.
 
 **Rules:** `architecture.noStaticState`.
 
@@ -1265,7 +1266,7 @@ a plugin, usually to its slug. Themes that already override the plugin's
 views move their files into that directory: a file directly in the theme's
 `views/` folder is no longer picked up.
 
-**Proven by:** `src/BasicScaffoldPlugin.php:340-351`, and
+**Proven by:** `src/BasicScaffoldPlugin.php:347-358`, and
 `tests/php/Unit/TemplatedViewFactoryTest.php`, which shows that a bare theme
 `views/` file is not selected and that two override directories do not see
 each other's files.

@@ -213,9 +213,16 @@ final class BasicScaffoldPlugin extends ServiceBasedPlugin {
 		return [
 
 			/*
-			 * Example - make SampleService be shared amongst instantiations:
-			 * SampleService::class,
+			 * Share stateless and request-scoped collaborators so every service
+			 * receives the same instance instead of rebuilding them per
+			 * injection. Sharing ViewFactory also shares one theme-location
+			 * lookup across all services in the request.
 			 */
+			ViewFactory::class,
+			ViewConfiguration::class,
+			DebugMode::class,
+			MainLoop::class,
+			PostHeader::class,
 
 			// Add your shared instances here.
 		];

@@ -171,7 +171,7 @@ A collaborator only has a default when there is an obvious one. Where the
 plugin root is has none the infrastructure could know: it is computed once
 in the composition root, next to the theme override directory, and handed to
 the view factories as a `ViewConfiguration`
-(`src/BasicScaffoldPlugin.php:256-259`). A `SimpleView` or a view factory
+(`src/BasicScaffoldPlugin.php:263-266`). A `SimpleView` or a view factory
 built by hand, outside the composition root, is passed one explicitly;
 without it, resolving a plugin-relative view or the default locations fails
 with `InvalidViewConfiguration` rather than guessing. A `TemplatedView` built
@@ -574,7 +574,7 @@ collaboration or synchronization between plugins.
 
 **Everything public carries the plugin's prefix**, so that several plugins
 built from this scaffold can run side by side without clashing. That covers
-hook names and service identifiers (`src/BasicScaffoldPlugin.php:336-338`, `:362-366`), as
+hook names and service identifiers (`src/BasicScaffoldPlugin.php:343-345`, `:369-373`), as
 well as option, meta and transient names, script and style handles, and the
 paths a theme uses to override the plugin's views. The prefixes prevent
 collisions; they are not a coordination protocol.
