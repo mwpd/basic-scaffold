@@ -20,7 +20,7 @@ material.
 | `src/Exception/` | The scaffold's exception types. |
 | `src/SampleSubsystem/`, `views/` | Example services and templates that a generated plugin replaces, apart from `views/query-monitor-registration.php`, the template of the optional Query Monitor panel in `src/Infrastructure/QueryMonitor/`. |
 | `assets/` | The sample services' stylesheet and script, shipped as they are, without a build step. |
-| `scripts/` | Verification and maintenance scripts (`check-bundled-autoloader.php`, `snapshot-infrastructure-api.php`). |
+| `scripts/` | Verification, maintenance and scaffolding scripts (`check-bundled-autoloader.php`, `scaffold.php`, `snapshot-infrastructure-api.php`, `sync-labels.php`). |
 | `docs/` | [Quick-reference index](docs/index.md), design principles, patterns, architecture rules, and GitHub process. |
 | `tests/php/Unit`, `tests/php/Integration` | PHPUnit suites. Both use Brain Monkey; neither needs a WordPress install. |
 | `tests/php/WordPress`, `tests/wordpress/` | Opt-in `wp-integration` smoke suite running against real WordPress core via `wp-phpunit`. |
@@ -40,6 +40,7 @@ composer lint               # phpcs, phpstan (level max), psalm (level 2), PHPSt
 composer phpcs:fix          # auto-fix coding standards
 composer check:autoloader   # verify every src/ declaration loads through the bundled autoloader alone
 composer api:snapshot       # regenerate tests/php/Architecture/infrastructure-api.txt after API review
+composer scaffold -- --help # rename the template into a new plugin (dry run by default; --apply to write)
 ```
 
 Rector (`vendor/bin/rector --dry-run`) is installed for PHP 7.4 upgrades, code
