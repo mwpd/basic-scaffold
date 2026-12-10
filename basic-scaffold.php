@@ -15,7 +15,7 @@
  * @wordpress-plugin
  * Plugin Name:  MWPD Basic Plugin Scaffold
  * Plugin URI:   https://www.mwpd.io/
- * Description:  Basic plugin scaffold for the "Modern WordPress Plugin Development" book
+ * Description:  Object-oriented plugin scaffold for WordPress with zero runtime dependencies.
  * Version:      0.1.0
  * Requires PHP: 7.4
  * Author:       Alain Schlesser <alain.schlesser@gmail.com>
