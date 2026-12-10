@@ -14,10 +14,23 @@ print \ESC_HTML( $this->RAW( 'x' ) );
 ?>
 <?= esc_html( $value ) ?>
 <?php
-// Calls on another object and copies of raw variables are outside this rule.
+// Calls on another object are outside raw() taint tracking unless tainted.
 echo $other->raw( 'x' );
-$copy = $value;
-echo $copy;
+// Escaping a raw value or function call clears taint for the new variable.
+$safe_copy = esc_html( $value );
+echo $safe_copy;
+$safe_title = esc_html( get_the_title() );
+echo $safe_title;
+echo esc_html( get_the_title() );
+// Tainted values used only in a ternary condition do not print unescaped data.
+echo $value === 'active' ? 'is-active' : '';
+// Escaping foreach variables derived from raw() passes.
+foreach ( $this->raw( 'items' ) as $item_key => $item_value ) {
+	echo esc_html( (string) $item_key ), esc_html( $item_value );
+}
+// Presenter calls and partials on $this are escaped by TemplateScope.
+echo $this->title();
+echo $this->render_partial( 'partial', [ 'raw' => $value ] );
 $render = function () {
 	$local = $this->raw( 'x' );
 	echo esc_html( $local );

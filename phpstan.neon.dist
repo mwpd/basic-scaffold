@@ -105,11 +105,15 @@ parameters:
             # (design principle 7). Templates are checked by rawIsEscaped.
             allowed: []
         rawIsEscaped:
-            # A raw() read bypasses automatic escaping; templates must escape
-            # it for its output context (design principle 9).
+            # A raw() read or function call bypasses automatic escaping; templates
+            # must escape it for its output context (design principle 9).
             escapingFunctions:
                 - esc_html
+                - esc_html__
+                - esc_html_x
                 - esc_attr
+                - esc_attr__
+                - esc_attr_x
                 - esc_url
                 - esc_js
                 - esc_textarea

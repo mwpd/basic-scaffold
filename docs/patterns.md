@@ -1095,8 +1095,10 @@ $raw_plugin = $this->raw( 'plugin' );
 
 **Rules:** `architecture.outputOnlyThroughViews` requires direct method
 calls on typed `Renderable` or `View` objects when printing from services.
-`architecture.rawIsEscaped` checks raw values in templates, and PHPCS
-(WordPress Coding Standards) checks escaping.
+`architecture.rawIsEscaped` checks escaping in production view templates
+(`raw()` reads, derived and `foreach` variables, and non-escaping function
+calls), while PHPCS checks `WordPress.Security.EscapeOutput` in PHP class files
+and `Generic.PHP.Syntax` in templates.
 
 ## I need a template to ask for more than its context
 

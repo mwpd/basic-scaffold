@@ -361,6 +361,7 @@ final class RuleManifest {
 			],
 			'signatures'       => [
 				'prints an unescaped raw() value',
+				'prints an unescaped value from a function call',
 			],
 		],
 		self::DEPENDENCY_DIRECTION                  => [

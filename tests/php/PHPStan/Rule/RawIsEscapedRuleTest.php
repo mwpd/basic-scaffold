@@ -33,7 +33,11 @@ final class RawIsEscapedRuleTest extends RuleTestCase {
 	 */
 	private array $escaping_functions = [
 		'esc_html',
+		'esc_html__',
+		'esc_html_x',
 		'esc_attr',
+		'esc_attr__',
+		'esc_attr_x',
 		'esc_url',
 		'esc_js',
 		'esc_textarea',
@@ -56,11 +60,43 @@ final class RawIsEscapedRuleTest extends RuleTestCase {
 	}
 
 	public function test_it_reports_raw_output_in_echo_short_echo_and_print(): void {
+		$raw_lines  = [
+			3,
+			5,
+			7,
+			9,
+			10,
+			11,
+			12,
+			13,
+			14,
+			16,
+			18,
+			19,
+			20,
+			22,
+			26,
+			27,
+			28,
+			30,
+			32,
+			35,
+			37,
+			40,
+			42,
+			43,
+			46,
+			49,
+			51,
+			52,
+		];
+		$call_lines = [ 53, 55 ];
+
 		$this->analyse(
 			[ self::FIXTURES . 'views/unescaped.php' ],
-			array_map(
-				fn( int $line ): array => $this->error( 'unescaped.php', $line ),
-				[ 3, 5, 7, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 22, 26, 27, 28, 30, 32 ]
+			array_merge(
+				array_map( fn( int $line ): array => $this->error( 'unescaped.php', $line ), $raw_lines ),
+				array_map( fn( int $line ): array => $this->call_error( 'unescaped.php', $line ), $call_lines )
 			)
 		);
 	}
@@ -88,7 +124,14 @@ final class RawIsEscapedRuleTest extends RuleTestCase {
 	public function test_the_production_templates_escape_their_raw_values(): void {
 		$views = dirname( __DIR__, 4 ) . '/views/';
 
-		$this->analyse( [ $views . 'test-backend-service.php', $views . 'test-loop-service.php' ], [] );
+		$this->analyse(
+			[
+				$views . 'query-monitor-registration.php',
+				$views . 'test-backend-service.php',
+				$views . 'test-loop-service.php',
+			],
+			[]
+		);
 	}
 
 	/**
@@ -99,6 +142,23 @@ final class RawIsEscapedRuleTest extends RuleTestCase {
 			sprintf(
 				'Template %1$s, line %2$d, prints an unescaped raw() value. Wrap it in a context-appropriate'
 				. ' esc_*(), wp_kses*(), absint() or intval() function listed in'
+				. ' parameters.architecture.rawIsEscaped.escapingFunctions.',
+				$template,
+				$line
+			),
+			$line,
+			self::TIP,
+		];
+	}
+
+	/**
+	 * @return array{string, int, string}
+	 */
+	private function call_error( string $template, int $line ): array {
+		return [
+			sprintf(
+				'Template %1$s, line %2$d, prints an unescaped value from a function call. Wrap it in a'
+				. ' context-appropriate esc_*(), wp_kses*(), absint() or intval() function listed in'
 				. ' parameters.architecture.rawIsEscaped.escapingFunctions.',
 				$template,
 				$line
