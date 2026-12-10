@@ -107,7 +107,7 @@
     <rule ref="WordPress.Security.EscapeOutput">
         <properties>
             <property name="customAutoEscapedFunctions" type="array">
-                <element value="MWPD\BasicScaffold\View::render"/>
+                <element value="MWPD\BasicScaffold\Infrastructure\View::render"/>
             </property>
         </properties>
     </rule>
@@ -148,6 +148,9 @@
         <exclude-pattern>/tests/*</exclude-pattern>
         <exclude-pattern>/views/*</exclude-pattern>
     </rule>
+    <!-- WPCS cannot recognize $this properties and presenter methods on TemplateScope
+         as auto-escaped; escaping inside /views/* is enforced by PHPStan's
+         architecture.rawIsEscaped rule. -->
     <rule ref="WordPress.Security.EscapeOutput">
         <exclude-pattern>/tests/php/Fixture/views/*</exclude-pattern>
         <exclude-pattern>/views/*</exclude-pattern>
@@ -156,8 +159,8 @@
         <exclude-pattern>/tests/php/Fixture/views/*</exclude-pattern>
         <exclude-pattern>/views/*</exclude-pattern>
     </rule>
+    <!-- Fixture views include intentionally broken syntax templates (broken-view.php). -->
     <rule ref="Generic.PHP.Syntax">
         <exclude-pattern>/tests/php/Fixture/views/*</exclude-pattern>
-        <exclude-pattern>/views/*</exclude-pattern>
     </rule>
 </ruleset> 

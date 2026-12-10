@@ -130,7 +130,7 @@ says which rules enforce each principle, and what stays with review.
 | [6. Final by default](design-principles.md#6-final-by-default) | `finalByDefault` | Whether a listed base class is designed for extension |
 | [7. WordPress anti-patterns](design-principles.md#7-show-the-alternative-to-wordpress-anti-patterns) | `constructorsOnlyAssign`, `noHooksInConstructor`, `hooksInLifecycleMethods`, `noContextChecksInRegister`, `queryContextNeedsDelay`, `registrationActionKnown`, `noSideEffectsOnInclude`, `noStaticState`, `pluginFactoryOnlyAtEdges`, `newOnlyWhereAllowed`, `noGlobalState`, `outputOnlyThroughViews` | God classes |
 | [8. Types name concepts](design-principles.md#8-types-name-concepts-not-just-data) | `namesWithoutTypeKind`; PHPStan at level `max` and Psalm at level 2, for consistency | Whether a value deserves a type of its own; whether implementation names describe their distinguishing behaviour |
-| [9. Never trust what WordPress hands over](design-principles.md#9-never-trust-what-wordpress-hands-over) | `noGlobalState` (request input only in adapters), `rawIsEscaped`, PHPCS (WordPress Coding Standards) for escaping output | Validating input at the boundary |
+| [9. Never trust what WordPress hands over](design-principles.md#9-never-trust-what-wordpress-hands-over) | `noGlobalState` (request input only in adapters), `rawIsEscaped` for view templates, PHPCS (`WordPress.Security.EscapeOutput`) for PHP class files | Validating input at the boundary |
 | [10. Errors are exceptions](design-principles.md#10-errors-are-exceptions) | `noWordPressErrorMechanisms`, `noFalseOnFailure`, `throwOnlyPluginExceptions`, `exceptionShape`, `exceptionsThroughNamedConstructors`, `exceptionsKeepCause` | Graceful degradation at the boundary: views (#27, #30), other callbacks and lifecycle steps (#143); the scoped lifecycle events propagate by ruling (#34) |
 | [11. Lifecycle steps are idempotent](design-principles.md#11-lifecycle-steps-are-idempotent) | `compositionRootContracts` | Plugin registration orchestration (#26); effects outside Brain Monkey |
 | [12. Extension points at a hook](design-principles.md#12-extension-points-run-at-a-hook-never-at-include-time) | `noSideEffectsOnInclude`, `noHooksInConstructor`, `bootstrapContract` | |
@@ -594,10 +594,13 @@ The rendering interfaces' namespace comes from
 from `dependencyDirection.views`.
 
 **Fix:** render a view from an injected `ViewFactory` and echo its result.
-Put markup and formatting in the template. Escaping inside templates is
-checked separately by `architecture.rawIsEscaped` and PHPCS. The sample's
-PHPCS suppression is still needed because PHPCS does not recognize the
-rendering method as automatically escaped.
+Put markup and formatting in the template. Escaping inside production templates
+is checked by `architecture.rawIsEscaped` (PHPCS excludes
+`WordPress.Security.EscapeOutput` on `views/` because it cannot recognize
+`TemplateScope` properties and presenter calls as auto-escaped, while keeping
+`Generic.PHP.Syntax` active there and `EscapeOutput` active on PHP class
+files). The sample's PHPCS suppression is still needed because PHPCS does not
+recognize the rendering method as automatically escaped.
 
 **Patterns:** [I need to print output](patterns.md#i-need-to-print-output), [I need to see why a service did not run](patterns.md#i-need-to-see-why-a-service-did-not-run).
 
@@ -606,31 +609,36 @@ rendering method as automatically escaped.
 **Principle:** [9. Never trust what WordPress hands over](design-principles.md#9-never-trust-what-wordpress-hands-over).
 
 **Checks:** expressions printed with `echo`, `<?=` or `print` in production
-view directories escape every `$this->raw( … )` occurrence and every use of a
-variable directly assigned from that call, including its properties and array
-items. Each diagnostic names the template file, output line and escaping
-function family.
+view directories escape every `$this->raw( … )` occurrence, every unescaped
+non-escaping function call, and every variable derived from them — including
+direct assignments, compound and destructuring assignments, `foreach` key and
+value variables, closure `use` captures, properties and array items. Each
+diagnostic names the template file, output line and escaping function family.
 
-**Allows:** property reads such as `$this->plugin`, which the view escapes
-already, and raw values enclosed in a configured escaping function's argument.
-Concatenation and nesting inside that argument pass, for example
-`esc_html( 'Title: ' . strtoupper( $this->raw( 'title' ) ) )`. Escaping one
-concatenation fragment does not escape its siblings. Unlisted functions such
-as `strtoupper()` alone do not count as escaping.
+**Allows:** property reads (`$this->plugin`), presenter calls (`$this->title()`)
+and `render_partial()` calls on `$this` (which `TemplateScope` escapes or
+renders safely), ternary conditions whose value branches are safe, and tainted
+values enclosed in a configured escaping function's argument. Concatenation and
+nesting inside that argument pass, for example
+`esc_html( 'Title: ' . strtoupper( $this->raw( 'title' ) ) )`, and assigning the
+escaped result to a new variable leaves that new variable clean. Escaping one
+concatenation fragment does not escape its siblings. Unlisted functions such as
+`strtoupper()` alone do not count as escaping.
 
-The check follows only direct assignments from `raw()` in the template, not
-copies, helper return values, closure captures or interprocedural data flow.
-Once directly assigned from `raw()`, a variable needs escaping for the remainder of the
-template; the check conservatively does not prove that later assignments or
+Once tainted in a scope, a variable needs escaping for the remainder of that
+scope; the check conservatively does not prove that later reassignments or
 branches make it safe. Nested function and class bodies are checked in their
-own scope, so their local assignments do not affect the enclosing template.
+own scope, inheriting outer taint only for explicitly captured closure `use`
+variables and arrow functions, without leaking local taint back out.
+Interprocedural data flow across helper classes outside the template is not
+tracked.
 
 **Configuration:** `dependencyDirection.views` supplies the same production
 view directories as the dependency rule. `rawIsEscaped.escapingFunctions`
 lists the accepted functions, matched without regard to case or a leading
-backslash. Defaults are `esc_html`, `esc_attr`, `esc_url`, `esc_js`,
-`esc_textarea`, `esc_xml`, `wp_kses`, `wp_kses_post`, `wp_kses_data`, `absint`
-and `intval`.
+backslash. Defaults are `esc_html`, `esc_html__`, `esc_html_x`, `esc_attr`,
+`esc_attr__`, `esc_attr_x`, `esc_url`, `esc_js`, `esc_textarea`, `esc_xml`,
+`wp_kses`, `wp_kses_post`, `wp_kses_data`, `absint` and `intval`.
 
 **Fix:** wrap each raw value, or the expression containing it, in the listed
 function appropriate to its output context. The check enforces explicit

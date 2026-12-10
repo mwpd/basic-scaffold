@@ -31,3 +31,25 @@ $render = function () {
 	$local = $this->raw( 'x' );
 	print $local;
 };
+$copy = $value;
+echo $copy;
+$upper = strtoupper( $value );
+echo $upper;
+$concat = 'prefix: ';
+$concat .= $value;
+echo $concat;
+foreach ( $this->raw( 'rows' ) as $row_key => $row_value ) {
+	echo $row_key;
+	echo $row_value->get_service_id();
+}
+foreach ( $value as [ $first_item ] ) {
+	echo $first_item;
+}
+$captured = function () use ( $value ) {
+	echo $value;
+};
+echo $value ?: 'fallback';
+echo $condition ? $value : 'fallback';
+echo get_the_title();
+$title = get_the_title();
+echo $title;
