@@ -95,37 +95,70 @@ roll back resolver side effects or the injector setup that already ran.
 
 ## I need to add hooks
 
-**What people reach for:** `add_action()` in the constructor, or at the top of
-the file.
+**What people reach for:** `add_action()` in the constructor, at the top of
+the file, or directly inside `register()` without an error boundary.
 
-**Why not here:** [principle 7](design-principles.md#7-show-the-alternative-to-wordpress-anti-patterns):
-creating an object must not change global state, and including a file must not
-do anything.
+**Why not here:** [principle 7](design-principles.md#7-show-the-alternative-to-wordpress-anti-patterns)
+forbids changing global state in a constructor or on include, and
+[principle 10](design-principles.md#10-errors-are-exceptions) requires runtime
+exceptions to stay inside the plugin's boundary instead of taking down the page
+in production.
 
-**Instead:** implement `Registerable` and add the hooks in `register()`. The
-plugin calls it once, at the right point in the lifecycle. Activation and
-deactivation work the same way, through `Activateable` and `Deactivateable`.
+**Instead:** implement `Registerable`, inject `Hooks`, and add your hooks in
+`register()` through it. The plugin calls `register()` once at the right point
+in the lifecycle, and `GuardedHooks` wraps each callback in the shared
+`ExceptionBoundary`. Activation and deactivation work the same way, through
+`Activateable` and `Deactivateable`.
 
 ```php
 final class SampleBackendService implements Service, Registerable, Conditional {
 
-	public function __construct( ViewFactory $view_factory ) {
+	public function __construct( ViewFactory $view_factory, Hooks $hooks ) {
 		$this->view_factory = $view_factory;
+		$this->hooks        = $hooks;
 	}
 
 	public function register(): void {
-		\add_action( 'admin_notices', [ $this, 'render_notice' ], 10, 0 );
+		$this->hooks->add_action( 'admin_notices', [ $this, 'render_notice' ], 10, 0 );
 	}
 }
 ```
 
-**Proven by:** `SampleBackendService::__construct()` and `SampleBackendService::register()` in `src/SampleSubsystem/SampleBackendService.php`.
+Four things to know about `Hooks`:
 
-**Rules:** `architecture.noHooksInConstructor`,
-`architecture.hooksInLifecycleMethods`, `architecture.constructorsOnlyAssign`.
-Service constructors only assign parameters to properties, with optional
-poka-yoke defaults. Move other work into `register()` or a callback, or into a
-factory if it is construction logic.
+- **Query and remove through `Hooks`.** Each callback is passed to WordPress
+  inside a `GuardedCallback` wrapper, so WordPress's own `has_action()` or
+  `remove_action()` with the original callback will not find it. Call
+  `$this->hooks->has_action()` / `remove_action()` (and the `*_filter()`
+  equivalents) instead; the composition root shares `Hooks` so every service
+  sees the same wrapper registry. Checking whether *any* callback is registered
+  on a hook does not involve callback identity and still calls
+  `\has_action( 'hook' )` or `\has_filter( 'hook' )` directly.
+- **Pick `add_filter()` for filters and `add_action()` for actions.** In
+  production, a failing filter returns its unmodified first argument while a
+  failing action returns nothing. Adding a filter through `add_action()` would
+  fall back to `null` on failure.
+- **Strict types and no by-reference parameters.** Because `GuardedCallback`
+  invokes callbacks from a `strict_types=1` file, a scalar type mismatch raises
+  a `TypeError` (loud in debug mode, contained in production) instead of
+  WordPress's coercive conversion. Callbacks with by-reference parameters are
+  rejected with `InvalidArgument` at registration time; accept an object
+  parameter or return the modified value from a filter instead.
+- **Keep one view `echo` per action callback.** `GuardedCallback` does not open
+  an output buffer around callbacks so intentional buffering (such as on
+  `template_redirect`) keeps working; render a single parent view (which
+  buffers its own template and partials) rather than multiple `echo` statements.
+
+**Proven by:** `SampleBackendService::__construct()` and `SampleBackendService::register()`
+in `src/SampleSubsystem/SampleBackendService.php`, `SampleLoopService::register()` in
+`src/SampleSubsystem/SampleLoopService.php`, `GuardedHooks` in
+`src/Infrastructure/Hook/GuardedHooks.php`, and `tests/php/Unit/GuardedHooksTest.php`.
+
+**Rules:** `architecture.hooksThroughBoundary`,
+`architecture.noHooksInConstructor`, `architecture.hooksInLifecycleMethods`,
+`architecture.constructorsOnlyAssign`. Service constructors only assign
+parameters to properties, with optional poka-yoke defaults. Move other work
+into `register()` or a callback, or into a factory if it is construction logic.
 
 ## I need a service only in some requests
 
@@ -738,7 +771,7 @@ The one exception is the plugin itself, which WordPress needs to reach from
 outside the object graph: see the next section.
 
 **Proven by:** `BasicScaffoldPlugin::get_shared_instances()` (`src/BasicScaffoldPlugin.php`) shares stateless and
-request-scoped collaborators (`ViewFactory`, `ViewConfiguration`, `DebugMode`,
+request-scoped collaborators (`Hooks`, `ViewFactory`, `ViewConfiguration`, `DebugMode`,
 `MainLoop`, `PostHeader`); `Injector::share()` (`src/Infrastructure/Injector.php`)
 is what the plugin calls for each one.
 
@@ -775,9 +808,9 @@ A bridge outside the main plugin file follows the same contract:
   [principle 10](design-principles.md#10-errors-are-exceptions) there: a call
   before `plugins_loaded`, a `Conditional` service that is not registered in
   this request, or any other failure becomes a dedicated exception, caught
-  before control goes back to WordPress. The activation hooks do not catch
-  yet; that is open in #143. The uninstall bridge is the approved exception:
-  a failed uninstall propagates, so that it is visible and can be retried.
+  before control goes back to WordPress. Activation, deactivation and uninstall
+  are the approved exception: failures propagate in both modes so a broken
+  lifecycle step is visible and can be retried.
 
 The scaffold's own bridge outside the main file is the uninstall bridge,
 `BasicScaffoldUninstallHook::uninstall()`, which WordPress calls when the
@@ -1174,8 +1207,8 @@ a named constructor that states the cause, and pass a caught exception on as
 the previous one. Where control goes back to WordPress, catch it: loud with
 debug mode on, degrade gracefully with it off.
 
-The infrastructure applies this boundary across service registration, asset
-loading and view rendering:
+The infrastructure applies this boundary across service registration, service
+hook callbacks, asset loading and view rendering:
 
 - **Registration and assets** route through `ExceptionBoundary`
   (`WordPressExceptionBoundary`), which rethrows the original `Throwable`
@@ -1185,11 +1218,13 @@ loading and view rendering:
   is isolated and skipped together with its dependents so unrelated services
   keep running; activation, deactivation and uninstall propagate failures in
   both modes on purpose.
+- **Service hook callbacks** route through `Hooks` (`GuardedHooks`), which
+  shares the same `ExceptionBoundary`: in debug mode the original `Throwable`
+  surfaces unchanged, and in production the diagnostic action fires with
+  `FailureSite::HOOK` while a failing filter returns its unmodified input and a
+  failing action returns nothing.
 - **Views** catch template and factory failures locally, throwing in debug mode
   and returning `EmptyView` or `''` in production.
-
-Direct WordPress callbacks registered by individual services remain outside
-this stage until the `Hooks` collaborator (#143) wraps them.
 
 ```php
 final class FailedToFindPost extends RuntimeException implements BasicScaffoldException {
@@ -1222,7 +1257,8 @@ try {
 `SimpleView::render()` (`src/Infrastructure/View/SimpleView.php`) and
 `FailedToLoadView::from_view_exception()` (`src/Exception/FailedToLoadView.php`).
 
-**Rules:** `architecture.noWordPressErrorMechanisms`, `architecture.noFalseOnFailure`,
+**Rules:** `architecture.hooksThroughBoundary`,
+`architecture.noWordPressErrorMechanisms`, `architecture.noFalseOnFailure`,
 `architecture.throwOnlyPluginExceptions`, `architecture.exceptionShape`,
 `architecture.exceptionsThroughNamedConstructors`,
 `architecture.exceptionsKeepCause`.

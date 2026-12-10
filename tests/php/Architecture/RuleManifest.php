@@ -109,6 +109,8 @@ final class RuleManifest {
 
 	public const HOOKS_IN_LIFECYCLE_METHODS = 'architecture.hooksInLifecycleMethods';
 
+	public const HOOKS_THROUGH_BOUNDARY = 'architecture.hooksThroughBoundary';
+
 	public const NO_CONTEXT_CHECKS_IN_REGISTER = 'architecture.noContextChecksInRegister';
 
 	public const QUERY_CONTEXT_NEEDS_DELAY = 'architecture.queryContextNeedsDelay';
@@ -425,7 +427,7 @@ final class RuleManifest {
 			'principle'        => 'Principle 7: Show the alternative to WordPress anti-patterns',
 			'principle_anchor' => '7-show-the-alternative-to-wordpress-anti-patterns',
 			'pattern'          => 'i-need-to-add-hooks',
-			'configuration'    => 'parameters.architecture.namespace',
+			'configuration'    => 'parameters.architecture.namespace and parameters.architecture.hooks.boundary',
 			'checked_by'       => [
 				'MWPD\\BasicScaffold\\Tests\\PHPStan\\Rule\\NoHooksInConstructorRule',
 			],
@@ -437,12 +439,26 @@ final class RuleManifest {
 			'principle'        => 'Principle 7: Show the alternative to WordPress anti-patterns',
 			'principle_anchor' => '7-show-the-alternative-to-wordpress-anti-patterns',
 			'pattern'          => 'i-need-to-add-hooks',
-			'configuration'    => 'parameters.architecture.hooks.lifecycleMethods',
+			'configuration'    => 'parameters.architecture.hooks.lifecycleMethods and '
+				. 'parameters.architecture.hooks.boundary',
 			'checked_by'       => [
 				'MWPD\\BasicScaffold\\Tests\\PHPStan\\Rule\\HooksInLifecycleMethodsRule',
 			],
 			'signatures'       => [
 				'changes a hook outside a lifecycle method',
+			],
+		],
+		self::HOOKS_THROUGH_BOUNDARY                => [
+			'principle'        => 'Principle 10: Errors are exceptions',
+			'principle_anchor' => '10-errors-are-exceptions',
+			'pattern'          => 'i-need-to-add-hooks',
+			'configuration'    => 'parameters.architecture.hooks.boundary',
+			'checked_by'       => [
+				'MWPD\\BasicScaffold\\Tests\\PHPStan\\Rule\\HooksThroughBoundaryRule',
+			],
+			'signatures'       => [
+				'calls WordPress\'s hook API directly instead of going through',
+				'checks a callback through WordPress\'s hook API directly',
 			],
 		],
 		self::NO_CONTEXT_CHECKS_IN_REGISTER         => [

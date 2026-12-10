@@ -67,6 +67,7 @@ parametersSchema:
             allowed: listOf(string())
         ])
         hooks: structure([
+            boundary: string()
             lifecycleMethods: arrayOf(string(), string())
             contextFunctions: listOf(string())
             timingFunctions: listOf(string())
@@ -369,6 +370,7 @@ services:
         arguments:
             plugin_namespace: @architecturePluginNamespace
             reflection: @PHPStan\Reflection\ReflectionProvider
+            hooks_boundary: %architecture.hooks.boundary%
         tags:
             - phpstan.rules.rule
 
@@ -380,6 +382,19 @@ services:
             exceptions: %architecture.exceptions.namespace%
             composition_root: %architecture.dependencyDirection.compositionRoot%
             lifecycle_methods: %architecture.hooks.lifecycleMethods%
+            reflection: @PHPStan\Reflection\ReflectionProvider
+            hooks_boundary: %architecture.hooks.boundary%
+        tags:
+            - phpstan.rules.rule
+
+    -
+        class: MWPD\BasicScaffold\Tests\PHPStan\Rule\HooksThroughBoundaryRule
+        arguments:
+            plugin_namespace: @architecturePluginNamespace
+            infrastructure: %architecture.dependencyDirection.infrastructure%
+            exceptions: %architecture.exceptions.namespace%
+            composition_root: %architecture.dependencyDirection.compositionRoot%
+            hooks_boundary: %architecture.hooks.boundary%
             reflection: @PHPStan\Reflection\ReflectionProvider
         tags:
             - phpstan.rules.rule

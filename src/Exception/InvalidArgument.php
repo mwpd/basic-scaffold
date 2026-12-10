@@ -84,4 +84,28 @@ final class InvalidArgument extends InvalidArgumentException implements BasicSca
 			\sprintf( 'The page size %d is not a positive integer.', $page_size )
 		);
 	}
+
+	/**
+	 * Create a new instance of the exception for a hook callback that takes a
+	 * parameter by reference.
+	 *
+	 * @param string $hook_name Hook the callback was being added to.
+	 * @param string $callback  Human-readable callback description.
+	 * @param string $parameter Parameter name that is passed by reference.
+	 */
+	public static function from_by_reference_hook_callback(
+		string $hook_name,
+		string $callback,
+		string $parameter
+	): self {
+		return new self(
+			\sprintf(
+				'Cannot register hook callback "%s" for "%s": parameter "$%s" is passed by reference.'
+				. ' Pass an object instead or return the modified value from a filter.',
+				$callback,
+				$hook_name,
+				$parameter
+			)
+		);
+	}
 }

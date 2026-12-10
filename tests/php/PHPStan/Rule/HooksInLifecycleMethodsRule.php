@@ -15,6 +15,7 @@ namespace MWPD\BasicScaffold\Tests\PHPStan\Rule;
 
 use MWPD\BasicScaffold\Tests\Architecture\RuleManifest;
 use PhpParser\Node;
+use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\FuncCall;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ReflectionProvider;
@@ -36,7 +37,7 @@ use PHPStan\Rules\RuleErrorBuilder;
  * and counts as code outside the lifecycle method. Calls made directly in a
  * constructor are left to NoHooksInConstructorRule.
  *
- * @implements Rule<FuncCall>
+ * @implements Rule<CallLike>
  */
 final class HooksInLifecycleMethodsRule implements Rule {
 
@@ -80,6 +81,11 @@ final class HooksInLifecycleMethodsRule implements Rule {
 	private ReflectionProvider $reflection;
 
 	/**
+	 * Fully qualified name of the Hooks boundary interface, or empty string.
+	 */
+	private string $hooks_boundary;
+
+	/**
 	 * Instantiate a HooksInLifecycleMethodsRule object.
 	 *
 	 * @param PluginNamespace       $plugin_namespace  Code the rule applies to.
@@ -95,6 +101,8 @@ final class HooksInLifecycleMethodsRule implements Rule {
 	 * @param ReflectionProvider    $reflection        Reflection, to tell
 	 *                                                 which function a call
 	 *                                                 refers to.
+	 * @param string                $hooks_boundary    Optional. Fully qualified
+	 *                                                 Hooks boundary interface.
 	 */
 	public function __construct(
 		PluginNamespace $plugin_namespace,
@@ -102,7 +110,8 @@ final class HooksInLifecycleMethodsRule implements Rule {
 		string $exceptions,
 		array $composition_root,
 		array $lifecycle_methods,
-		ReflectionProvider $reflection
+		ReflectionProvider $reflection,
+		string $hooks_boundary = ''
 	) {
 		$this->plugin_namespace  = $plugin_namespace;
 		$this->infrastructure    = new PluginNamespace( $infrastructure );
@@ -110,6 +119,7 @@ final class HooksInLifecycleMethodsRule implements Rule {
 		$this->composition_root  = array_map( [ PluginNamespace::class, 'normalize' ], $composition_root );
 		$this->lifecycle_methods = array_change_key_case( $lifecycle_methods, CASE_LOWER );
 		$this->reflection        = $reflection;
+		$this->hooks_boundary    = $hooks_boundary;
 	}
 
 	/**
@@ -118,25 +128,35 @@ final class HooksInLifecycleMethodsRule implements Rule {
 	 * @return string Node class name.
 	 */
 	public function getNodeType(): string {
-		return FuncCall::class;
+		return CallLike::class;
 	}
 
 	/**
 	 * Report a hook added or removed outside a lifecycle method.
 	 *
-	 * @param FuncCall $node  Function call to inspect.
+	 * @param CallLike $node  Call to inspect.
 	 * @param Scope    $scope Scope of the call.
 	 * @return list<IdentifierRuleError> Errors found.
 	 */
 	public function processNode( Node $node, Scope $scope ): array {
-		$called = CalledFunction::name_of( $node, $scope, $this->reflection );
-
-		if ( $called === null
-			|| ! in_array( $called, self::HOOK_FUNCTIONS, true )
-			|| ! $this->is_feature_code( $scope )
+		if ( ! $this->is_feature_code( $scope )
 			|| $this->is_in_lifecycle_method( $scope )
 			|| $this->is_in_constructor( $scope ) ) {
 			return [];
+		}
+
+		if ( $node instanceof FuncCall ) {
+			$called = CalledFunction::name_of( $node, $scope, $this->reflection );
+
+			if ( $called === null || ! in_array( $called, self::HOOK_FUNCTIONS, true ) ) {
+				return [];
+			}
+		} else {
+			$called = HookBoundaryCall::name_of( $node, $scope, $this->hooks_boundary, self::HOOK_FUNCTIONS );
+
+			if ( $called === null ) {
+				return [];
+			}
 		}
 
 		return [

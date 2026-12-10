@@ -92,6 +92,26 @@ Infrastructure\HasAssets interface
 Infrastructure\HasAssets::public abstract function get_assets( Infrastructure\Asset\AssetContext $context ): iterable
 Infrastructure\HasDependencies interface
 Infrastructure\HasDependencies::public abstract static function get_dependencies(): array
+Infrastructure\Hook\GuardedCallback final class
+Infrastructure\Hook\GuardedCallback::public function __construct( callable $callback, bool $is_filter, int $accepted_args, Infrastructure\ExceptionBoundary $boundary, Infrastructure\Failure\FailureSite $site )
+Infrastructure\Hook\GuardedCallback::public function __invoke( ...$args )
+Infrastructure\Hook\GuardedCallback::public function update( bool $is_filter, int $accepted_args ): void
+Infrastructure\Hook\GuardedHooks final class
+Infrastructure\Hook\GuardedHooks implements Infrastructure\Hooks
+Infrastructure\Hook\GuardedHooks::public function __construct( ?Infrastructure\ExceptionBoundary $exception_boundary = null )
+Infrastructure\Hook\GuardedHooks::public function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): void
+Infrastructure\Hook\GuardedHooks::public function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): void
+Infrastructure\Hook\GuardedHooks::public function has_action( string $hook_name, callable $callback, $priority = false )
+Infrastructure\Hook\GuardedHooks::public function has_filter( string $hook_name, callable $callback, $priority = false )
+Infrastructure\Hook\GuardedHooks::public function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool
+Infrastructure\Hook\GuardedHooks::public function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool
+Infrastructure\Hooks interface
+Infrastructure\Hooks::public abstract function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): void
+Infrastructure\Hooks::public abstract function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): void
+Infrastructure\Hooks::public abstract function has_action( string $hook_name, callable $callback, $priority = false )
+Infrastructure\Hooks::public abstract function has_filter( string $hook_name, callable $callback, $priority = false )
+Infrastructure\Hooks::public abstract function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool
+Infrastructure\Hooks::public abstract function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool
 Infrastructure\Injector extends Infrastructure\Service
 Infrastructure\Injector interface
 Infrastructure\Injector::public abstract function bind( string $from, string $to ): Infrastructure\Injector

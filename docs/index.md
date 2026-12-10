@@ -29,7 +29,7 @@ into WordPress lifecycle points through small capability interfaces.
 
 | Need | Capability interface(s) | Pattern | Key file(s) |
 | --- | --- | --- | --- |
-| Hook into WordPress actions/filters | `Registerable::register()` | [Add hooks](patterns.md#i-need-to-add-hooks) | `src/Infrastructure/Registerable.php` |
+| Hook into WordPress actions/filters | `Registerable::register()` + injected `Hooks` | [Add hooks](patterns.md#i-need-to-add-hooks) | `src/Infrastructure/Registerable.php`, `src/Infrastructure/Hooks.php`, `src/Infrastructure/Hook/GuardedHooks.php` |
 | Run only in matching requests | `Conditional::is_needed()` | [Conditional service](patterns.md#i-need-a-service-only-in-some-requests) | `src/Infrastructure/Conditional.php` |
 | Wait for a later hook (e.g. `wp`, `init`) | `Delayed::get_registration_action()`, `Delayed::get_registration_priority()`, `DefaultRegistrationPriority` | [Hook in later](patterns.md#i-need-to-hook-in-later) | `src/Infrastructure/Delayed.php`, `src/Infrastructure/DefaultRegistrationPriority.php` |
 | Wait for other services first | `HasDependencies::get_dependencies()` | [Add a feature](patterns.md#i-need-to-add-a-feature) | `src/Infrastructure/HasDependencies.php` |
@@ -56,7 +56,7 @@ into WordPress lifecycle points through small capability interfaces.
 | Name types cleanly and keep classes `final` | [I need to start simple and add implementations later](patterns.md#i-need-to-start-simple-and-add-implementations-later) | `finalByDefault`, `namesWithoutTypeKind` |
 | Render HTML safely | [I need to print output](patterns.md#i-need-to-print-output) | `outputOnlyThroughViews`, `rawIsEscaped` |
 | Give a template typed domain helpers | [I need a template to ask for more than its context](patterns.md#i-need-a-template-to-ask-for-more-than-its-context) | `outputOnlyThroughViews`, `rawIsEscaped` |
-| Report or catch a failure | [I need to report a failure](patterns.md#i-need-to-report-a-failure) | `noWordPressErrorMechanisms`, `noFalseOnFailure`, `throwOnlyPluginExceptions`, `exceptionShape`, `exceptionsThroughNamedConstructors`, `exceptionsKeepCause` |
+| Report or catch a failure | [I need to report a failure](patterns.md#i-need-to-report-a-failure) | `hooksThroughBoundary`, `noWordPressErrorMechanisms`, `noFalseOnFailure`, `throwOnlyPluginExceptions`, `exceptionShape`, `exceptionsThroughNamedConstructors`, `exceptionsKeepCause` |
 | Run code at plugin include time | [I need to run code when the plugin file loads](patterns.md#i-need-to-run-code-when-the-plugin-file-loads) | `noSideEffectsOnInclude`, `bootstrapContract` |
 | Name hooks, options, assets, CPTs, service IDs | [I need a name in a space WordPress shares](patterns.md#i-need-a-name-in-a-space-wordpress-shares) | `prefixedNames`, `serviceIdsPrefixed` |
 
@@ -82,7 +82,7 @@ These checks enforce the hard rules in [AGENTS.md](../AGENTS.md#hard-rules) and
 
 - Bootstrap and composition root: `basic-scaffold.php`, `src/BasicScaffoldPlugin.php`, `src/BasicScaffoldPluginFactory.php`, `src/BasicScaffoldUninstallHook.php`
 - Core orchestration: `src/Infrastructure/ServiceBasedPlugin.php`
-- Runtime exception boundary: `src/Infrastructure/ExceptionBoundary.php`, `src/Infrastructure/Failure/WordPressExceptionBoundary.php`, `src/Infrastructure/Failure/FailureSite.php`
+- Runtime exception boundary & guarded hooks: `src/Infrastructure/ExceptionBoundary.php`, `src/Infrastructure/Failure/WordPressExceptionBoundary.php`, `src/Infrastructure/Failure/FailureSite.php`, `src/Infrastructure/Hooks.php`, `src/Infrastructure/Hook/GuardedHooks.php`, `src/Infrastructure/Hook/GuardedCallback.php`
 - DI & container: `src/Infrastructure/Injector/SimpleInjector.php`, `src/Infrastructure/ServiceContainer/SimpleServiceContainer.php`
 - Views & presenters: `src/Infrastructure/View/SimpleView.php`, `src/Infrastructure/View/TemplatedViewFactory.php`, `src/Infrastructure/View/SimpleTemplateScope.php`
 - Assets: `src/Infrastructure/Asset/WordPressAssets.php`, `src/Infrastructure/Asset/Style.php`, `src/Infrastructure/Asset/Script.php`

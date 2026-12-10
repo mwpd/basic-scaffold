@@ -325,7 +325,8 @@ book, shows the better alternative so that plugins built on it learn it too.
 
 | Common anti-pattern | What the scaffold does instead |
 | --- | --- |
-| Registering hooks in a constructor, so creating an object changes global state | Constructors only store dependencies. Hooks are added in `register()` (`Registerable`), called by the plugin at the right time (`SampleBackendService::register()` in `src/SampleSubsystem/SampleBackendService.php`). [Pattern](patterns.md#i-need-to-add-hooks) |
+| Registering hooks in a constructor, so creating an object changes global state | Constructors only store dependencies. Hooks are added in `register()` (`Registerable`) through the injected `Hooks` collaborator, called by the plugin at the right time (`SampleBackendService::register()` in `src/SampleSubsystem/SampleBackendService.php`). [Pattern](patterns.md#i-need-to-add-hooks) |
+| Calling `add_action()` or `add_filter()` directly from a service, so one unhandled exception takes the whole page down | Services inject `Hooks` (`GuardedHooks`), which runs every callback inside the plugin's `ExceptionBoundary`: loud in debug mode, graceful degradation in production. [Pattern](patterns.md#i-need-to-add-hooks) |
 | Singletons with `::instance()` and static state | Shared instances come from the injector (`share()`). The plugin factory keeps one shared plugin instance without the Singleton pattern (`BasicScaffoldPluginFactory::create()` in `src/BasicScaffoldPluginFactory.php`). [Pattern](patterns.md#i-need-a-singleton) |
 | A service locator, such as a static `Services::get( 'id' )` | Each need behind it has its own answer: constructor injection, a factory, a typed registry, `share()`, or a bridge at the edge of the object graph (principle 5). [Pattern](patterns.md#i-need-a-service-locator) |
 | A global variable or singleton so that WordPress callbacks can reach the plugin | A bridge gets the plugin through the plugin factory and delegates at once (`basic-scaffold.php`). [Pattern](patterns.md#i-need-to-reach-the-plugin-from-a-static-wordpress-callback) |
@@ -481,7 +482,7 @@ the code falls back to how WordPress works:
   the site keeps working. A view that fails renders nothing. That field or
   notice is still broken, but the page around it is not taken down with it.
 
-**Registration, assets and views enforce this boundary; service callbacks are covered next.**
+**Registration, service callbacks, assets and views enforce this boundary.**
 `ExceptionBoundary` (`src/Infrastructure/ExceptionBoundary.php`), backed by
 `WordPressExceptionBoundary` (`src/Infrastructure/Failure/WordPressExceptionBoundary.php`)
 and `FailureSite` (`src/Infrastructure/Failure/FailureSite.php`), centralizes
@@ -502,6 +503,17 @@ shared instance and applies it across:
   scheduling for the request while keeping already-registered services intact.
   Exceptions thrown by third-party listeners on the plugin's own configuration
   filters stay outside the boundary and propagate unchanged.
+- **Service hook callbacks** (`Hooks` in `src/Infrastructure/Hooks.php`,
+  `GuardedHooks` in `src/Infrastructure/Hook/GuardedHooks.php`, and
+  `GuardedCallback` in `src/Infrastructure/Hook/GuardedCallback.php`): feature
+  services inject the shared `Hooks` collaborator and register, query and remove
+  callbacks through it. Each callback runs in strict mode inside
+  `ExceptionBoundary` (without extra output buffering, since views buffer their
+  own templates). In production, a failing filter returns its unmodified first
+  argument and a failing action returns nothing, while the diagnostic action
+  fires with `FailureSite::HOOK`. Callbacks declaring by-reference parameters
+  are rejected with `InvalidArgument` at registration time rather than silently
+  discarding reference writes.
 - **Asset loading** (`ServiceBasedPlugin::enqueue_assets_of()`): a failure in
   a service's `get_assets()` or while enqueueing rethrows unchanged in debug
   mode, and in production reports through `ExceptionBoundary`, skips that
@@ -535,9 +547,8 @@ plugin:
 The exception can interrupt what WordPress was doing: a network activation
 stops part-way through the network, and a site that is being created or
 deleted can be left half done. That is the price of not reporting a success
-that did not happen. The parameterless `Activateable` and `Deactivateable`
-calls are not part of this exception; they wait for #143 like every other
-callback.
+that did not happen. Parameterless `Activateable` and `Deactivateable` calls
+follow the same propagation policy so every lifecycle event behaves consistently.
 
 This is the same compromise as principle 4: clean, strict code inside, and the
 WordPress way at the edges, where forcing the clean approach would create more

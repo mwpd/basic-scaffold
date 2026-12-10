@@ -21,6 +21,7 @@ use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -30,7 +31,9 @@ use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
 use PHPStan\Type\Constant\ConstantStringType;
+use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
+use PHPStan\Type\TypeCombinator;
 
 /**
  * The names the plugin creates carry its prefix.
@@ -197,7 +200,7 @@ final class PrefixedNamesRule implements Rule {
 			return [];
 		}
 
-		if ( $node instanceof StaticCall || $node instanceof MethodCall ) {
+		if ( $node instanceof StaticCall || $node instanceof MethodCall || $node instanceof NullsafeMethodCall ) {
 			return $this->process_declaration( $node, $scope );
 		}
 
@@ -255,8 +258,8 @@ final class PrefixedNamesRule implements Rule {
 	 * can be, so `$class::file()` and a call on an instance are checked too.
 	 * A method named at runtime cannot be matched and is left alone.
 	 *
-	 * @param StaticCall|MethodCall $node  Call to inspect.
-	 * @param Scope                 $scope Scope of the call.
+	 * @param StaticCall|MethodCall|NullsafeMethodCall $node  Call to inspect.
+	 * @param Scope                                    $scope Scope of the call.
 	 * @return list<IdentifierRuleError> Errors found.
 	 */
 	private function process_declaration( CallLike $node, Scope $scope ): array {
@@ -270,7 +273,7 @@ final class PrefixedNamesRule implements Rule {
 		foreach ( self::receiver_classes( $node, $scope ) as $class_name ) {
 			foreach ( $this->declarations as $kind => $declarations ) {
 				$settings = $this->kinds[ $kind ] ?? null;
-				if ( $settings === null || ! self::declares( $declarations, $class_name, $method ) ) {
+				if ( $settings === null || ! $this->declares( $declarations, $class_name, $method ) ) {
 					continue;
 				}
 
@@ -293,8 +296,8 @@ final class PrefixedNamesRule implements Rule {
 	/**
 	 * Get the classes a static or instance call may be made on.
 	 *
-	 * @param StaticCall|MethodCall $node  Call.
-	 * @param Scope                 $scope Scope of the call.
+	 * @param StaticCall|MethodCall|NullsafeMethodCall $node  Call.
+	 * @param Scope                                    $scope Scope of the call.
 	 * @return list<string> Class names, without a leading backslash.
 	 */
 	private static function receiver_classes( CallLike $node, Scope $scope ): array {
@@ -302,12 +305,14 @@ final class PrefixedNamesRule implements Rule {
 			return [ ltrim( $scope->resolveName( $node->class ), '\\' ) ];
 		}
 
-		$receiver = $node instanceof StaticCall ? $node->class : ( $node instanceof MethodCall ? $node->var : null );
+		$receiver = $node instanceof StaticCall
+			? $node->class
+			: ( $node instanceof MethodCall || $node instanceof NullsafeMethodCall ? $node->var : null );
 		if ( ! $receiver instanceof Expr ) {
 			return [];
 		}
 
-		$type    = $scope->getType( $receiver );
+		$type    = TypeCombinator::removeNull( $scope->getType( $receiver ) );
 		$classes = $type->getObjectClassNames();
 
 		foreach ( $type->getConstantStrings() as $string ) {
@@ -334,19 +339,30 @@ final class PrefixedNamesRule implements Rule {
 	}
 
 	/**
-	 * Check whether a static method is listed as creating a name.
+	 * Check whether a static or instance method is listed as creating a name.
+	 *
+	 * Matches the declared class or interface directly as well as any subtype
+	 * implementing or extending it.
 	 *
 	 * @param array<string> $declarations Listed methods, as Class::method.
-	 * @param string        $class_name   Class the method is called on.
+	 * @param string        $class_name   Class or interface the method is called on.
 	 * @param string        $method       Method called.
 	 * @return bool Whether the method creates a name.
 	 */
-	private static function declares( array $declarations, string $class_name, string $method ): bool {
+	private function declares( array $declarations, string $class_name, string $method ): bool {
 		foreach ( $declarations as $declaration ) {
 			[ $declared_class, $declared_method ] = array_pad( explode( '::', $declaration, 2 ), 2, '' );
+			$declared_class                       = ltrim( $declared_class, '\\' );
 
-			if ( strcasecmp( ltrim( $declared_class, '\\' ), $class_name ) === 0
-				&& strcasecmp( $declared_method, $method ) === 0 ) {
+			if ( strcasecmp( $declared_method, $method ) !== 0 ) {
+				continue;
+			}
+
+			if ( strcasecmp( $declared_class, $class_name ) === 0 ) {
+				return true;
+			}
+
+			if ( ( new ObjectType( $declared_class ) )->isSuperTypeOf( new ObjectType( $class_name ) )->yes() ) {
 				return true;
 			}
 		}

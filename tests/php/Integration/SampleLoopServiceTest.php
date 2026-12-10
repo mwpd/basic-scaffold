@@ -8,6 +8,9 @@ use Brain\Monkey\Functions;
 use MWPD\BasicScaffold\BasicScaffoldPlugin;
 use MWPD\BasicScaffold\Exception\FailedToLoadView;
 use MWPD\BasicScaffold\Exception\InvalidPath;
+use MWPD\BasicScaffold\Infrastructure\Hook\GuardedHooks;
+use MWPD\BasicScaffold\Infrastructure\Hooks;
+use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\View\TemplatedViewFactory;
 use MWPD\BasicScaffold\SampleSubsystem\MainLoop;
 use MWPD\BasicScaffold\SampleSubsystem\QueriedPostHeader;
@@ -51,9 +54,20 @@ final class SampleLoopServiceTest extends TestCase {
 	}
 
 	public function test_it_prepends_an_escaped_header_when_the_main_loop_renders_the_queried_post(): void {
-		$service = $this->registered_service();
+		$plugin = new BasicScaffoldPlugin();
+		$plugin->register_services();
 
-		$this->assertNotFalse( has_filter( 'the_content', [ $service, 'prepend_post_header' ] ) );
+		$container = $plugin->get_container();
+		$this->assertTrue( $container->has( BasicScaffoldPlugin::SAMPLE_LOOP_SERVICE_ID ) );
+
+		$service = $container->get( BasicScaffoldPlugin::SAMPLE_LOOP_SERVICE_ID );
+		$this->assertInstanceOf( SampleLoopService::class, $service );
+
+		$injector = $container->get( 'mwpd.basic_scaffold.injector' );
+		$this->assertInstanceOf( Injector::class, $injector );
+		$hooks = $injector->make( Hooks::class );
+		$this->assertInstanceOf( Hooks::class, $hooks );
+		$this->assertSame( 10, $hooks->has_filter( 'the_content', [ $service, 'prepend_post_header' ] ) );
 
 		$output = $service->prepend_post_header( '<p>Content.</p>' );
 
@@ -106,7 +120,8 @@ final class SampleLoopServiceTest extends TestCase {
 		$service = new SampleLoopService(
 			new TemplatedViewFactory( [ ViewHelper::VIEWS_FOLDER . 'failing' ], $this->debug_mode( true ) ),
 			$main_loop,
-			new QueriedPostHeader( $main_loop )
+			new QueriedPostHeader( $main_loop ),
+			new GuardedHooks()
 		);
 
 		// The failing template would throw in debug mode, so the content
@@ -122,7 +137,8 @@ final class SampleLoopServiceTest extends TestCase {
 		$service   = new SampleLoopService(
 			new TemplatedViewFactory( [ $location ], $this->debug_mode( false ) ),
 			$main_loop,
-			new QueriedPostHeader( $main_loop )
+			new QueriedPostHeader( $main_loop ),
+			new GuardedHooks()
 		);
 
 		$this->assertSame( '<p>Content.</p>', $service->prepend_post_header( '<p>Content.</p>' ) );
@@ -141,7 +157,8 @@ final class SampleLoopServiceTest extends TestCase {
 		$service   = new SampleLoopService(
 			new TemplatedViewFactory( [ $location ], $this->debug_mode( true ) ),
 			$main_loop,
-			new QueriedPostHeader( $main_loop )
+			new QueriedPostHeader( $main_loop ),
+			new GuardedHooks()
 		);
 
 		try {

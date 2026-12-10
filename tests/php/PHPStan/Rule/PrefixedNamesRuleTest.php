@@ -40,6 +40,9 @@ final class PrefixedNamesRuleTest extends RuleTestCase {
 			'MWPD\BasicScaffold\Infrastructure\Asset\Style::inline',
 			'MWPD\BasicScaffold\Infrastructure\Asset\Script::file',
 		],
+		'ajax'   => [
+			'MWPD\BasicScaffold\Infrastructure\Hooks::add_action',
+		],
 	];
 
 	protected function getRule(): Rule {
@@ -62,7 +65,10 @@ final class PrefixedNamesRuleTest extends RuleTestCase {
 			],
 			$this->createReflectionProvider(),
 			$this->declarations,
-			[ 'assets' => [ 'MWPD\BasicScaffold\Tests\PHPStan\Fixture\Names\AssetForwarder' ] ]
+			[
+				'assets' => [ 'MWPD\BasicScaffold\Tests\PHPStan\Fixture\Names\AssetForwarder' ],
+				'ajax'   => [ 'MWPD\BasicScaffold\Tests\PHPStan\Fixture\Names\AjaxForwarder' ],
+			]
 		);
 	}
 
@@ -620,6 +626,48 @@ final class PrefixedNamesRuleTest extends RuleTestCase {
 						'assets'
 					),
 					11,
+					self::TIP,
+				],
+			]
+		);
+	}
+
+	public function test_it_checks_ajax_actions_registered_through_hooks_and_subtypes(): void {
+		$how = $this->constant_how( 'acme_plugin_', 'AJAX_PREFIX' );
+
+		$this->analyse(
+			[ self::FIXTURES . 'HooksAjaxDeclarations.php' ],
+			[
+				[ $this->unprefixed( 'Hooks::add_action', 'AJAX action', 'save', $how, 'ajax' ), 19, self::TIP ],
+				[ $this->unprefixed( 'Hooks::add_action', 'AJAX action', 'save', $how, 'ajax' ), 20, self::TIP ],
+				[
+					"Hooks::add_action() gets an AJAX action name the rule cannot check. Use {$how}, so the name is"
+						. " recognizably the plugin's own.",
+					21,
+					self::TIP,
+				],
+				[
+					$this->unprefixed( 'GuardedHooks::add_action', 'AJAX action', 'concrete', $how, 'ajax' ),
+					22,
+					self::TIP,
+				],
+			]
+		);
+	}
+
+	public function test_an_ajax_forwarder_passes_dynamic_actions_on_but_its_own_names_are_checked(): void {
+		$this->analyse(
+			[ self::FIXTURES . 'AjaxForwarder.php' ],
+			[
+				[
+					$this->unprefixed(
+						'add_action',
+						'AJAX action',
+						'its_own',
+						$this->constant_how( 'acme_plugin_', 'AJAX_PREFIX' ),
+						'ajax'
+					),
+					12,
 					self::TIP,
 				],
 			]

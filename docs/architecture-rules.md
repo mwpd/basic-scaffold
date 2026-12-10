@@ -131,7 +131,7 @@ says which rules enforce each principle, and what stays with review.
 | [7. WordPress anti-patterns](design-principles.md#7-show-the-alternative-to-wordpress-anti-patterns) | `constructorsOnlyAssign`, `noHooksInConstructor`, `hooksInLifecycleMethods`, `noContextChecksInRegister`, `queryContextNeedsDelay`, `registrationActionKnown`, `noSideEffectsOnInclude`, `noStaticState`, `pluginFactoryOnlyAtEdges`, `newOnlyWhereAllowed`, `noGlobalState`, `outputOnlyThroughViews` | God classes |
 | [8. Types name concepts](design-principles.md#8-types-name-concepts-not-just-data) | `namesWithoutTypeKind`; PHPStan at level `max` and Psalm at level 2, for consistency | Whether a value deserves a type of its own; whether implementation names describe their distinguishing behaviour |
 | [9. Never trust what WordPress hands over](design-principles.md#9-never-trust-what-wordpress-hands-over) | `noGlobalState` (request input only in adapters), `rawIsEscaped` for view templates, PHPCS (`WordPress.Security.EscapeOutput`) for PHP class files | Validating input at the boundary |
-| [10. Errors are exceptions](design-principles.md#10-errors-are-exceptions) | `noWordPressErrorMechanisms`, `noFalseOnFailure`, `throwOnlyPluginExceptions`, `exceptionShape`, `exceptionsThroughNamedConstructors`, `exceptionsKeepCause` | Graceful degradation at the boundary: views (#27, #30), other callbacks and lifecycle steps (#143); the scoped lifecycle events propagate by ruling (#34) |
+| [10. Errors are exceptions](design-principles.md#10-errors-are-exceptions) | `hooksThroughBoundary`, `noWordPressErrorMechanisms`, `noFalseOnFailure`, `throwOnlyPluginExceptions`, `exceptionShape`, `exceptionsThroughNamedConstructors`, `exceptionsKeepCause` | Graceful degradation at non-hook boundaries (for example REST callbacks); the lifecycle events propagate by ruling (#34) |
 | [11. Lifecycle steps are idempotent](design-principles.md#11-lifecycle-steps-are-idempotent) | `compositionRootContracts` | Plugin registration orchestration (#26); effects outside Brain Monkey |
 | [12. Extension points at a hook](design-principles.md#12-extension-points-run-at-a-hook-never-at-include-time) | `noSideEffectsOnInclude`, `noHooksInConstructor`, `bootstrapContract` | |
 | [13. One plugin, to arbitrary complexity](design-principles.md#13-one-plugin-to-arbitrary-complexity) | `prefixedNames`, `serviceIdsPrefixed` | The value of `VIEW_OVERRIDE_DIRECTORY`; service IDs added by runtime filters |
@@ -148,7 +148,8 @@ that names the fix. The fixtures and tests listed prove it.
 | An inline suppression hides every error on its line or in its file | `suppressionsAreNamed` | `SuppressionTest::test_it_reports_each_unnamed_suppression_with_the_full_message` |
 | An infrastructure signature changed without updating its reviewed snapshot | `infrastructureApiSnapshot` | `InfrastructureApiSnapshotTest::test_it_reports_a_difference_with_the_diff_and_regeneration_command` |
 | A service constructor reading an option or branching | `constructorsOnlyAssign` | `tests/php/PHPStan/Fixture/ConstructorsOnlyAssign/CallService.php`, `BranchService.php` |
-| A hook added in a constructor | `noHooksInConstructor` | `tests/php/PHPStan/Fixture/Hooks/Feature/BadService.php` |
+| A hook added in a constructor | `noHooksInConstructor` | `tests/php/PHPStan/Fixture/Hooks/Feature/BadService.php`, `BoundaryService.php` |
+| A feature service calling `add_action()` or callback-bearing `has_filter()` directly | `hooksThroughBoundary` | `tests/php/PHPStan/Fixture/Hooks/Feature/BadService.php`, `BoundaryService.php` |
 | A bootstrap applying a filter before other plugins can hook in | `bootstrapContract` | `tests/php/Fixture/BootstrapContract/filters-too-early.php`, `BootstrapContractTest::test_it_reports_a_filter_applied_at_include_time_with_the_fix` |
 | `new` of a service inside another service | `newOnlyWhereAllowed` | `tests/php/PHPStan/Fixture/Creation/Consumer.php` |
 | A class that is not `final` | `finalByDefault` | `tests/php/PHPStan/Fixture/FinalByDefault/classes.php` |
@@ -993,8 +994,9 @@ interfaces: the scaffold lists `Injector` and `Instantiator`.
 `newOnlyWhereAllowed.valueObjects` lists the value objects: the scaffold lists
 `LazilyInstantiatedService`, `ViewLocations`, `ViewConfiguration`, the
 lifecycle values in `Infrastructure\Lifecycle` (IDs, scope, contexts and
-selections), `RegistrationRecord`, `ReadOnlyRegistrationReport` and PHP's `DateTimeImmutable`,
-`DateInterval`, `ArrayIterator` and `SplObjectStorage`.
+selections), `RegistrationRecord`, `FailureSite`, `GuardedCallback`,
+`ReadOnlyRegistrationReport` and PHP's `DateTimeImmutable`, `DateInterval`,
+`ArrayIterator`, `SplObjectStorage` and `ReflectionFunction`.
 
 **Fix:** receive the object through the constructor, typed to its interface,
 and bind the implementation in the composition root. Ask a factory for objects
@@ -1045,11 +1047,14 @@ creating an object never changes global state.
 **Checks:** no constructor in the plugin's namespace calls `add_action()`,
 `add_filter()`, `remove_action()`, `remove_filter()`, `do_action()`,
 `apply_filters()`, `register_activation_hook()` or
-`register_deactivation_hook()`.
+`register_deactivation_hook()`, or calls `add_action()`, `add_filter()`,
+`remove_action()` or `remove_filter()` on a value typed to `hooks.boundary`
+(`Hooks` and its implementations).
 
 **Allows:** a closure the constructor creates, which runs later.
 
-**Configuration:** none beyond the plugin's namespace.
+**Configuration:** `hooks.boundary` names the `Hooks` interface alongside the
+plugin's namespace.
 
 **Fix:** keep the constructor to storing dependencies, and add the hooks in
 `register()`, which the plugin calls at the right time.
@@ -1063,11 +1068,12 @@ and [the core idea](design-principles.md#the-core-idea-complexity-that-grows-lin
 of a service that decides once where it acts.
 
 **Checks:** in a feature subsystem, `add_action()`, `add_filter()`,
-`remove_action()` and `remove_filter()` are only called directly in
-`register()`, `activate()` or `deactivate()` of a class implementing
-`Registerable`, `Activateable` or `Deactivateable`, or in a method of one of
-the scoped lifecycle interfaces, such as `activate_site()` of
-`SiteActivateable`.
+`remove_action()` and `remove_filter()` — whether called directly as WordPress
+functions or as methods on a value typed to `hooks.boundary` (`Hooks` and its
+implementations) — are only called directly in `register()`, `activate()` or
+`deactivate()` of a class implementing `Registerable`, `Activateable` or
+`Deactivateable`, or in a method of one of the scoped lifecycle interfaces,
+such as `activate_site()` of `SiteActivateable`.
 
 **Allows:** the infrastructure, which orchestrates the lifecycle, and the
 composition root. A closure, even one created in `register()`, is a callback
@@ -1075,13 +1081,41 @@ and does not count as the lifecycle method. Calls made directly in a
 constructor are reported by `architecture.noHooksInConstructor` instead.
 
 **Configuration:** `hooks.lifecycleMethods` maps each lifecycle method to its
-interface. The infrastructure's namespace and the composition root come from
+interface, and `hooks.boundary` names the `Hooks` interface. The
+infrastructure's namespace and the composition root come from
 `dependencyDirection`.
 
 **Fix:** add the hook in `register()`. A hook that has to wait for a later
 action belongs to a service that implements `Delayed`.
 
 **Patterns:** [I need to add hooks](patterns.md#i-need-to-add-hooks), [I need to hook in later](patterns.md#i-need-to-hook-in-later).
+
+### `architecture.hooksThroughBoundary`
+
+**Principle:** [10. Errors are exceptions](design-principles.md#10-errors-are-exceptions):
+runtime failures in hook callbacks stay inside the plugin's exception boundary.
+
+**Checks:** in a feature subsystem, no direct calls to WordPress's
+`add_action()`, `add_filter()`, `remove_action()` or `remove_filter()`, and no
+direct calls to `has_action()` or `has_filter()` that pass a callback (a second
+argument that is not provably `false`, or unpacked arguments that may supply
+one).
+
+**Allows:** calling `has_action( 'hook' )`, `has_filter( 'hook' )`,
+`has_action( 'hook', false )` or `has_filter( 'hook', false )` without a
+callback, which checks whether any callback is registered and does not depend on
+callback identity. The infrastructure (which implements `GuardedHooks` and
+orchestrates the lifecycle), exceptions and the composition root are exempt.
+
+**Configuration:** `hooks.boundary` names the `Hooks` interface
+(`MWPD\BasicScaffold\Infrastructure\Hooks`). Layer boundaries reuse
+`namespace`, `excludedNamespaces`, `exceptions.namespace` and
+`dependencyDirection`.
+
+**Fix:** inject `Hooks` through the constructor and call `$this->hooks->add_action()`,
+`add_filter()`, `remove_action()`, `remove_filter()`, `has_action()` or
+`has_filter()`. See [I need to add hooks](patterns.md#i-need-to-add-hooks) and
+[I need to report a failure](patterns.md#i-need-to-report-a-failure).
 
 ### `architecture.noContextChecksInRegister`
 
@@ -1208,12 +1242,14 @@ with the prefix for their kind:
 | `cron` | `wp_schedule_event`; `wp_schedule_single_event`, `wp_unschedule_event`; `wp_next_scheduled`, `wp_clear_scheduled_hook` | hook: 3rd; 2nd; 1st argument, respectively | `mwpd_basic_scaffold_` |
 | `adminPages` | `add_menu_page`, `add_options_page`, `add_management_page`; `add_submenu_page` | menu slug: 4th; 5th argument, respectively | `mwpd-basic-scaffold-` |
 | `settings` | `register_setting` | option group, the 1st argument, is a read and may name a core settings page; option name, the 2nd argument, always needs the prefix | `mwpd_basic_scaffold_` |
-| `ajax` | `add_action` with a known `wp_ajax_` or `wp_ajax_nopriv_` action | the remainder after WordPress's action prefix | `mwpd_basic_scaffold_` |
+| `ajax` | `add_action` and `Hooks::add_action` with a known `wp_ajax_` or `wp_ajax_nopriv_` action | the remainder after WordPress's action prefix | `mwpd_basic_scaffold_` |
 
-The same check applies where a name is created by a static method rather than
+The same check applies where a name is created by a declared method rather than
 a WordPress function: the handle, the 1st argument, of the asset declarations
-`Style::file()`, `Style::inline()` and `Script::file()`. A service declares its
-asset there, and the infrastructure passes the handle on to WordPress later.
+`Style::file()`, `Style::inline()` and `Script::file()`, and the action name of
+`Hooks::add_action()` (including implementations such as `GuardedHooks`). A
+service declares its asset or AJAX action there, and the infrastructure passes
+the name on to WordPress later.
 
 A name passes when PHPStan knows it starts with the prefix, or when it is built
 from one of the kind's prefix constants of the class itself, as in
@@ -1242,8 +1278,10 @@ fails with the usual "cannot check" message. A name WordPress owns that the
 plugin also has to write passes, reads and writes alike, when the kind lists it
 as `managed`: a reviewed exception for state WordPress keeps on the plugin's
 behalf, such as its entry in the `uninstall_plugins` option. A class listed as
-a forwarder of a kind, `WordPressAssets` for asset handles, is not checked: it
-only passes on handles that were checked where they were declared.
+a forwarder of a kind, such as `WordPressAssets` for asset handles,
+`GuardedHooks` for AJAX actions, or `WordPressExceptionBoundary` for the
+plugin's diagnostic hook, is not checked for dynamic names it only passes on
+from where they were declared.
 
 **Configuration:** `prefixedNames.<kind>` sets the kind's `prefix`, its
 prefix `constants`, the `allowed` names it may read and the `managed` names it
@@ -1257,9 +1295,10 @@ limits; the option prefix alone is already 20 characters. Hooks retain
 `mwpd.basic_scaffold.` and the `HOOK_PREFIX` constant. A plugin generated from
 the scaffold renames these settings together with `HOOK_PREFIX` and
 `SERVICE_PREFIX` in its composition root. `prefixedDeclarations.methods.<kind>`
-lists the static methods, as `Class::method`, whose 1st argument creates a name
-of the kind, and `prefixedDeclarations.forwarders.<kind>` the classes that only
-pass such names on; both are renamed with the plugin's namespace.
+lists the static or instance methods, as `Class::method` (matching the type and
+any subtype), whose 1st argument creates a name of the kind, and
+`prefixedDeclarations.forwarders.<kind>` the classes that only pass such names
+on; both are renamed with the plugin's namespace.
 
 **Fix:** start the name with the prefix, or build it from the prefix
 constant. Shorten overlong post type and taxonomy names, including the prefix,

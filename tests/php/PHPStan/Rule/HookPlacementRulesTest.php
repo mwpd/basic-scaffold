@@ -17,12 +17,13 @@ use PHPStan\Rules\Rule;
 use PHPStan\Testing\RuleTestCase;
 
 /**
- * The three rules about where hooks are added, each tested against the same
- * fixtures.
+ * The four rules about how and where hooks are added, each tested against the
+ * same fixtures.
  *
  * @phpstan-type TestedRule (
  *     NoHooksInConstructorRule
  *     | HooksInLifecycleMethodsRule
+ *     | HooksThroughBoundaryRule
  *     | NoContextChecksInRegisterRule
  * )
  * @extends RuleTestCase<TestedRule>
@@ -34,6 +35,8 @@ final class HookPlacementRulesTest extends RuleTestCase {
 	private const HOOKS = 'MWPD\BasicScaffold\Tests\PHPStan\Fixture\Hooks';
 
 	private const BAD = self::HOOKS . '\Feature\BadService';
+
+	private const BOUNDARY = self::HOOKS . '\Feature\BoundaryService';
 
 	/**
 	 * Rule under test.
@@ -49,7 +52,8 @@ final class HookPlacementRulesTest extends RuleTestCase {
 	public function test_constructors_do_not_hook_into_wordpress(): void {
 		$this->rule = new NoHooksInConstructorRule(
 			new PluginNamespace( self::HOOKS ),
-			$this->createReflectionProvider()
+			$this->createReflectionProvider(),
+			self::HOOKS . '\Infrastructure\Hooks'
 		);
 
 		$tip = $this->tip( 'nohooksinconstructor', 'i-need-to-add-hooks' );
@@ -63,6 +67,7 @@ final class HookPlacementRulesTest extends RuleTestCase {
 					$tip,
 				],
 				[ $this->constructor( 'add_filter', self::BAD . '::__construct()' ), 12, $tip ],
+				[ $this->constructor( 'Hooks::add_action', self::BOUNDARY . '::__construct()' ), 18, $tip ],
 			]
 		);
 	}
@@ -78,7 +83,8 @@ final class HookPlacementRulesTest extends RuleTestCase {
 				'activate'   => self::HOOKS . '\Infrastructure\Activateable',
 				'deactivate' => self::HOOKS . '\Infrastructure\Deactivateable',
 			],
-			$this->createReflectionProvider()
+			$this->createReflectionProvider(),
+			self::HOOKS . '\Infrastructure\Hooks'
 		);
 
 		$tip = $this->tip( 'hooksinlifecyclemethods', 'i-need-to-add-hooks' );
@@ -91,7 +97,54 @@ final class HookPlacementRulesTest extends RuleTestCase {
 				[ $this->lifecycle( 'add_action', self::BAD . '::helper()' ), 33, $tip ],
 				[ $this->lifecycle( 'remove_action', self::BAD . '::filter()' ), 37, $tip ],
 				[ $this->lifecycle( 'add_action', 'a closure in ' . self::BAD . '::arrow()' ), 41, $tip ],
+				[
+					$this->lifecycle( 'Hooks::remove_action', 'a closure in ' . self::BOUNDARY . '::register()' ),
+					32,
+					$tip,
+				],
+				[ $this->lifecycle( 'Hooks::add_filter', self::BOUNDARY . '::handle()' ), 46, $tip ],
 				[ $this->lifecycle( 'add_action', self::HOOKS . '\Feature\NotRegisterable::register()' ), 10, $tip ],
+			]
+		);
+	}
+
+	public function test_feature_subsystems_route_hooks_through_the_boundary(): void {
+		$this->rule = new HooksThroughBoundaryRule(
+			new PluginNamespace( self::HOOKS ),
+			self::HOOKS . '\Infrastructure',
+			self::HOOKS . '\Exception',
+			[ self::HOOKS . '\Plugin' ],
+			self::HOOKS . '\Infrastructure\Hooks',
+			$this->createReflectionProvider()
+		);
+
+		$tip = 'Principle 10: Errors are exceptions, see docs/design-principles.md#10-errors-are-exceptions.'
+			. ' Pattern: docs/patterns.md#i-need-to-add-hooks.'
+			. ' Rule: docs/architecture-rules.md#architecturehooksthroughboundary';
+
+		$good   = self::HOOKS . '\Feature\GoodService';
+		$not    = self::HOOKS . '\Feature\NotRegisterable';
+		$timing = self::HOOKS . '\Feature\TimingService';
+
+		$this->analyse(
+			$this->fixtures(),
+			[
+				[ $this->direct_hook( 'add_action', $good . '::register()' ), 18, $tip ],
+				[ $this->direct_hook( 'add_filter', $good . '::activate()' ), 22, $tip ],
+				[ $this->direct_hook( 'remove_filter', $good . '::deactivate()' ), 26, $tip ],
+				[ $this->direct_hook( 'add_filter', self::BAD . '::__construct()' ), 12, $tip ],
+				[ $this->direct_hook( 'add_action', 'a closure in ' . self::BAD . '::__construct()' ), 14, $tip ],
+				[ $this->direct_hook( 'add_action', self::BAD . '::register()' ), 20, $tip ],
+				[ $this->direct_hook( 'add_action', self::BAD . '::register()' ), 23, $tip ],
+				[ $this->direct_hook( 'add_filter', 'a closure in ' . self::BAD . '::register()' ), 26, $tip ],
+				[ $this->direct_hook( 'add_action', self::BAD . '::helper()' ), 33, $tip ],
+				[ $this->direct_hook( 'remove_action', self::BAD . '::filter()' ), 37, $tip ],
+				[ $this->direct_hook( 'add_action', 'a closure in ' . self::BAD . '::arrow()' ), 41, $tip ],
+				[ $this->direct_query( 'has_action', self::BOUNDARY . '::register()' ), 26, $tip ],
+				[ $this->direct_query( 'has_filter', self::BOUNDARY . '::register()' ), 27, $tip ],
+				[ $this->direct_hook( 'add_action', $not . '::register()' ), 10, $tip ],
+				[ $this->direct_hook( 'add_action', $timing . '::register()' ), 19, $tip ],
+				[ $this->direct_hook( 'add_action', $timing . '::register()' ), 30, $tip ],
 			]
 		);
 	}
@@ -157,9 +210,11 @@ final class HookPlacementRulesTest extends RuleTestCase {
 			'Infrastructure/Registerable',
 			'Infrastructure/Activateable',
 			'Infrastructure/Deactivateable',
+			'Infrastructure/Hooks',
 			'Infrastructure/Orchestrator',
 			'Feature/GoodService',
 			'Feature/BadService',
+			'Feature/BoundaryService',
 			'Feature/NotRegisterable',
 			'Feature/TimingService',
 			'Plugin',
@@ -178,6 +233,18 @@ final class HookPlacementRulesTest extends RuleTestCase {
 		return "{$called}() in {$location} changes a hook outside a lifecycle method. Add it in register() of a"
 			. ' class implementing Registerable, or in activate() or deactivate() for Activateable and'
 			. ' Deactivateable; if it must wait for a later action, implement Delayed.';
+	}
+
+	private function direct_hook( string $called, string $location ): string {
+		return "{$called}() in {$location} calls WordPress's hook API directly instead of going through Hooks."
+			. " Inject Hooks through the constructor and call \$this->hooks->{$called}(), so callback failures"
+			. " stay inside the plugin's exception boundary.";
+	}
+
+	private function direct_query( string $called, string $location ): string {
+		return "{$called}() in {$location} checks a callback through WordPress's hook API directly instead of going"
+			. ' through Hooks. Wrapped callbacks have a different identity in WordPress; inject Hooks and call'
+			. " \$this->hooks->{$called}().";
 	}
 
 	private function tip( string $anchor, string $pattern ): string {

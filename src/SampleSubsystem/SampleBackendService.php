@@ -18,6 +18,7 @@ use MWPD\BasicScaffold\Infrastructure\{
 	Asset\Script,
 	Conditional,
 	HasAssets,
+	Hooks,
 	Registerable,
 	Service,
 	ViewFactory
@@ -44,6 +45,11 @@ final class SampleBackendService implements Service, Registerable, Conditional, 
 	private ViewFactory $view_factory;
 
 	/**
+	 * WordPress hooks collaborator.
+	 */
+	private Hooks $hooks;
+
+	/**
 	 * Check whether the conditional service is currently needed.
 	 *
 	 * @return bool Whether the conditional service is needed.
@@ -62,13 +68,16 @@ final class SampleBackendService implements Service, Registerable, Conditional, 
 	 *
 	 * @param ViewFactory $view_factory View factory to use for instantiating
 	 *                                  the views.
+	 * @param Hooks       $hooks        WordPress hooks collaborator.
 	 */
-	public function __construct( ViewFactory $view_factory ) {
+	public function __construct( ViewFactory $view_factory, Hooks $hooks ) {
 		/*
 		 * We request a view factory from the injector so that we can create a
-		 * new view to be rendered when we want to show our sample notice.
+		 * new view to be rendered when we want to show our sample notice, and
+		 * the Hooks collaborator so callbacks run inside the exception boundary.
 		 */
 		$this->view_factory = $view_factory;
+		$this->hooks        = $hooks;
 	}
 
 	/**
@@ -97,10 +106,11 @@ final class SampleBackendService implements Service, Registerable, Conditional, 
 	 */
 	public function register(): void {
 		/*
-		 * The register method now hooks our actual sample functionality into
-		 * the WordPress execution flow.
+		 * The register method hooks our actual sample functionality into the
+		 * WordPress execution flow through Hooks, so callback failures stay
+		 * inside the plugin's runtime exception boundary.
 		 */
-		\add_action( 'admin_notices', [ $this, 'render_notice' ], 10, 0 );
+		$this->hooks->add_action( 'admin_notices', [ $this, 'render_notice' ], 10, 0 );
 	}
 
 	/**
@@ -111,15 +121,12 @@ final class SampleBackendService implements Service, Registerable, Conditional, 
 		 * As we already have an instance of the view factory available, it is
 		 * now easy to create a new view and render it.
 		 *
-		 * There is no try/catch here, because the view handles its own
-		 * failures. If the template is missing or throws, debug mode
-		 * (WP_DEBUG) surfaces the exception so you can see what broke. In
-		 * production, the view renders nothing: the notice is missing, but
-		 * the admin screen around it keeps working.
-		 *
-		 * That covers failures of the view only. An exception thrown by any
-		 * other code in a callback like this one still reaches WordPress, in
-		 * debug mode and in production alike.
+		 * There is no try/catch here. The view handles its own template
+		 * failures (throwing in debug mode and rendering nothing in
+		 * production), and Hooks wraps this callback in the plugin's
+		 * ExceptionBoundary so any other failure inside the callback surfaces
+		 * in debug mode and degrades gracefully in production without taking
+		 * down the rest of the admin screen.
 		 */
 		echo $this->view_factory->create( 'views/test-backend-service' ) // phpcs:ignore WordPress.Security.EscapeOutput,Generic.Files.LineLength
 								->render( [ 'plugin' => 'MWPD Boilerplate' ] );

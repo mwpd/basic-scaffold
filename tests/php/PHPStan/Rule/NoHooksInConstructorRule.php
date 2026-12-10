@@ -15,6 +15,7 @@ namespace MWPD\BasicScaffold\Tests\PHPStan\Rule;
 
 use MWPD\BasicScaffold\Tests\Architecture\RuleManifest;
 use PhpParser\Node;
+use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\FuncCall;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ReflectionProvider;
@@ -30,7 +31,7 @@ use PHPStan\Rules\RuleErrorBuilder;
  * add the hooks. A closure the constructor creates runs later, so it is not
  * reported here.
  *
- * @implements Rule<FuncCall>
+ * @implements Rule<CallLike>
  */
 final class NoHooksInConstructorRule implements Rule {
 
@@ -49,6 +50,16 @@ final class NoHooksInConstructorRule implements Rule {
 	];
 
 	/**
+	 * Methods on the Hooks boundary interface that change hooks.
+	 */
+	private const HOOK_METHODS = [
+		'add_action',
+		'add_filter',
+		'remove_action',
+		'remove_filter',
+	];
+
+	/**
 	 * Code the rule applies to.
 	 */
 	private PluginNamespace $plugin_namespace;
@@ -59,15 +70,27 @@ final class NoHooksInConstructorRule implements Rule {
 	private ReflectionProvider $reflection;
 
 	/**
+	 * Fully qualified name of the Hooks boundary interface, or empty string.
+	 */
+	private string $hooks_boundary;
+
+	/**
 	 * Instantiate a NoHooksInConstructorRule object.
 	 *
 	 * @param PluginNamespace    $plugin_namespace Code the rule applies to.
 	 * @param ReflectionProvider $reflection       Reflection, to tell which
 	 *                                             function a call refers to.
+	 * @param string             $hooks_boundary   Optional. Fully qualified Hooks
+	 *                                             boundary interface name.
 	 */
-	public function __construct( PluginNamespace $plugin_namespace, ReflectionProvider $reflection ) {
+	public function __construct(
+		PluginNamespace $plugin_namespace,
+		ReflectionProvider $reflection,
+		string $hooks_boundary = ''
+	) {
 		$this->plugin_namespace = $plugin_namespace;
 		$this->reflection       = $reflection;
+		$this->hooks_boundary   = $hooks_boundary;
 	}
 
 	/**
@@ -76,13 +99,13 @@ final class NoHooksInConstructorRule implements Rule {
 	 * @return string Node class name.
 	 */
 	public function getNodeType(): string {
-		return FuncCall::class;
+		return CallLike::class;
 	}
 
 	/**
-	 * Report a hook function called from a constructor.
+	 * Report a hook function or Hooks boundary method called from a constructor.
 	 *
-	 * @param FuncCall $node  Function call to inspect.
+	 * @param CallLike $node  Call to inspect.
 	 * @param Scope    $scope Scope of the call.
 	 * @return list<IdentifierRuleError> Errors found.
 	 */
@@ -96,10 +119,18 @@ final class NoHooksInConstructorRule implements Rule {
 			return [];
 		}
 
-		$called = CalledFunction::name_of( $node, $scope, $this->reflection );
+		if ( $node instanceof FuncCall ) {
+			$called = CalledFunction::name_of( $node, $scope, $this->reflection );
 
-		if ( $called === null || ! in_array( $called, self::HOOK_FUNCTIONS, true ) ) {
-			return [];
+			if ( $called === null || ! in_array( $called, self::HOOK_FUNCTIONS, true ) ) {
+				return [];
+			}
+		} else {
+			$called = HookBoundaryCall::name_of( $node, $scope, $this->hooks_boundary, self::HOOK_METHODS );
+
+			if ( $called === null ) {
+				return [];
+			}
 		}
 
 		return [
