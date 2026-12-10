@@ -223,6 +223,37 @@ final class AssetLoadingTest extends TestCase {
 		$this->assertSame( $location, $this->assets->locations[0] );
 	}
 
+	public function test_a_composition_root_version_avoids_reading_the_main_file(): void {
+		Functions\when( 'get_file_data' )->alias(
+			function (): void {
+				$this->fail( 'The main file is read although the composition root provides its version.' );
+			}
+		);
+		Functions\when( 'plugins_url' )->alias(
+			function ( string $path, string $plugin ): string {
+				$this->assertSame( [ '', TestAssetPlugin::MAIN_FILE ], [ $path, $plugin ] );
+
+				return 'https://example.com/wp-content/plugins/acme';
+			}
+		);
+
+		$plugin = $this->plugin( [ 'style' => FrontEndStyleService::class ], true )->with_version( '2.4.0' );
+		$plugin->register_services();
+
+		$this->run_action( 'wp_enqueue_scripts' );
+
+		$location = $this->assets->locations[0];
+		$style    = $this->assets->enqueued[0];
+		$this->assertInstanceOf( Style::class, $style );
+		$path = $style->get_path();
+		$this->assertNotNull( $path );
+		$this->assertSame(
+			'https://example.com/wp-content/plugins/acme/assets/front-end.css',
+			$location->get_url( $path )
+		);
+		$this->assertSame( '2.4.0', $location->get_version( null ) );
+	}
+
 	public function test_an_asset_only_service_is_built_the_first_time_it_is_asked(): void {
 		$plugin = $this->plugin( [ 'script' => AdminScreenScriptService::class ] );
 		$plugin->register_services();

@@ -292,6 +292,20 @@ final class BasicScaffoldPlugin extends ServiceBasedPlugin {
 	}
 
 	/**
+	 * Get the plugin version used as the default asset version.
+	 *
+	 * Returning the version here lets OPcache serve it from memory instead of
+	 * reading basic-scaffold.php from disk with get_file_data() on every
+	 * request that enqueues an asset. Keep it in sync with the Version header
+	 * in basic-scaffold.php (verified by SampleAssetsTest).
+	 *
+	 * @return string Plugin version.
+	 */
+	protected function get_version(): string {
+		return '0.1.0';
+	}
+
+	/**
 	 * Get the callback WordPress calls to uninstall the plugin.
 	 *
 	 * WordPress stores the callback in the database and can only call a static
