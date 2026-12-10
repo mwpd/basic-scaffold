@@ -4,11 +4,10 @@ Rules for any coding agent working in this repository.
 
 ## What this is
 
-`mwpd/basic-scaffold` is a template for WordPress plugins, the companion code
-to the *Modern WordPress Plugin Development* book. People generate a plugin
-from it and replace the sample code with their own. So the scaffold's
-infrastructure is effectively a public API, and its sample code is teaching
-material.
+`mwpd/basic-scaffold` is an object-oriented template for WordPress plugins
+with zero runtime dependencies. People generate a plugin from it and replace
+the sample code with their own, so the scaffold's infrastructure is
+effectively a public API and its sample code is reference material.
 
 | Path | What it is |
 | --- | --- |
