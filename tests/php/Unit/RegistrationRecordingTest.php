@@ -269,7 +269,8 @@ final class RegistrationRecordingTest extends TestCase {
 					'unneeded_service' => TestUnneededService::class,
 					'needs_unneeded'   => TestServiceNeedingUnneeded::class,
 				],
-				$log
+				$log,
+				true
 			);
 			$this->fail( 'A needed service with a dependency that is not registered should fail.' );
 		} catch ( FailedToResolveDependencies $exception ) {
@@ -297,7 +298,8 @@ final class RegistrationRecordingTest extends TestCase {
 					'circular_a' => TestCircularA::class,
 					'circular_b' => TestCircularB::class,
 				],
-				$log
+				$log,
+				true
 			);
 			$this->fail( 'A dependency cycle should fail.' );
 		} catch ( FailedToResolveDependencies $exception ) {
@@ -510,11 +512,22 @@ final class RegistrationRecordingTest extends TestCase {
 	/**
 	 * Register services after an observer, recording into a log.
 	 *
-	 * @param array<string,class-string> $services Services after the observer.
-	 * @param RegistrationLog            $log      Log to record into.
+	 * @param array<string,class-string> $services      Services after the observer.
+	 * @param RegistrationLog            $log           Log to record into.
+	 * @param bool                       $is_debug_mode Optional. Whether debug mode is on.
 	 */
-	private function register( array $services, RegistrationLog $log ): TestServicesPlugin {
-		$plugin = new TestServicesPlugin( [ self::OBSERVER => ObservingService::class ] + $services, null, null, $log );
+	private function register(
+		array $services,
+		RegistrationLog $log,
+		bool $is_debug_mode = false
+	): TestServicesPlugin {
+		$plugin = new TestServicesPlugin(
+			[ self::OBSERVER => ObservingService::class ] + $services,
+			null,
+			null,
+			$log,
+			$this->exception_boundary( $is_debug_mode )
+		);
 		$plugin->register_services();
 
 		return $plugin;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MWPD\BasicScaffold\Tests\Fixture;
 
+use MWPD\BasicScaffold\Infrastructure\ExceptionBoundary;
 use MWPD\BasicScaffold\Infrastructure\ServiceBasedPlugin;
 use MWPD\BasicScaffold\Tests\Fixture\Lifecycle\LifecycleRecorder;
 
@@ -25,9 +26,9 @@ final class TestServiceRegistrationPlugin extends ServiceBasedPlugin {
 
 	private LifecycleRecorder $recorder;
 
-	public function __construct( LifecycleRecorder $recorder ) {
+	public function __construct( LifecycleRecorder $recorder, ?ExceptionBoundary $exception_boundary = null ) {
 		$this->recorder = $recorder;
-		parent::__construct();
+		parent::__construct( true, null, null, null, null, null, null, $exception_boundary );
 	}
 
 	protected function dependencies_are_met( string $id, string $class_name, array &$services ): bool {

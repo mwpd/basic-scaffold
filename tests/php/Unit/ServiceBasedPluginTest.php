@@ -224,7 +224,7 @@ class ServiceBasedPluginTest extends TestCase {
 	 */
 	public function test_the_complete_map_is_validated_before_scheduling( array $invalid, string $message ): void {
 		$recorder = new LifecycleRecorder();
-		$plugin   = new TestServiceRegistrationPlugin( $recorder );
+		$plugin   = new TestServiceRegistrationPlugin( $recorder, $this->exception_boundary( true ) );
 		Filters\expectApplied( ServiceBasedPlugin::SERVICES_FILTER )->once()->andReturn(
 			[
 				'earlier'   => TestServiceA::class,
@@ -279,7 +279,7 @@ class ServiceBasedPluginTest extends TestCase {
 	 */
 	public function test_resolvers_finish_in_order_before_scheduling_begins(): void {
 		$recorder = new LifecycleRecorder();
-		$plugin   = new TestServiceRegistrationPlugin( $recorder );
+		$plugin   = new TestServiceRegistrationPlugin( $recorder, $this->exception_boundary( true ) );
 		$classes  = [
 			'service_a' => TestServiceA::class,
 			'needs_b'   => TestServiceNeedingB::class,
@@ -323,7 +323,7 @@ class ServiceBasedPluginTest extends TestCase {
 	 * dependency in an earlier declaration.
 	 */
 	public function test_a_later_invalid_service_precedes_an_earlier_unknown_dependency(): void {
-		$plugin = new TestServiceRegistrationPlugin( new LifecycleRecorder() );
+		$plugin = new TestServiceRegistrationPlugin( new LifecycleRecorder(), $this->exception_boundary( true ) );
 		Filters\expectApplied( ServiceBasedPlugin::SERVICES_FILTER )->once()->andReturn(
 			[
 				'unknown_dependency' => TestServiceWithMissingDependency::class,
@@ -389,7 +389,16 @@ class ServiceBasedPluginTest extends TestCase {
 	 * Test that circular dependencies are detected.
 	 */
 	public function test_circular_dependencies_are_detected(): void {
-		$plugin = new TestCircularDependencyPlugin();
+		$plugin = new TestCircularDependencyPlugin(
+			true,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( FailedToResolveDependencies::class );
 		$this->expectExceptionMessage( '"circular_a" -> "circular_b" -> "circular_a"' );
@@ -405,7 +414,11 @@ class ServiceBasedPluginTest extends TestCase {
 			[
 				'dependent_service' => TestServiceNeedingUnneeded::class,
 				'unneeded_service'  => TestUnneededService::class,
-			]
+			],
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
 		);
 
 		$this->expectException( FailedToResolveDependencies::class );
@@ -423,7 +436,11 @@ class ServiceBasedPluginTest extends TestCase {
 			[
 				'dependent_service' => TestServiceNeedingUnneeded::class,
 				'unneeded_service'  => TestUnneededDelayedService::class,
-			]
+			],
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
 		);
 		$plugin->register_services();
 
@@ -460,7 +477,16 @@ class ServiceBasedPluginTest extends TestCase {
 	public function test_missing_dependencies_throw_exception(): void {
 		$this->expectException( InvalidService::class );
 
-		$plugin = new TestMissingDependencyPlugin();
+		$plugin = new TestMissingDependencyPlugin(
+			true,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
+		);
 		$plugin->register_services();
 	}
 
@@ -1069,7 +1095,16 @@ class ServiceBasedPluginTest extends TestCase {
 			->once()
 			->andReturn( 'not an array' );
 
-		$plugin = new TestServiceBasedPlugin();
+		$plugin = new TestServiceBasedPlugin(
+			true,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( InvalidConfiguration::class );
 		$this->expectExceptionMessage( 'The services configuration "not an array" is not an array' );
@@ -1084,7 +1119,13 @@ class ServiceBasedPluginTest extends TestCase {
 	public function test_a_service_class_that_does_not_exist_throws(): void {
 		$missing = self::missing_class( 'NoSuchService' );
 
-		$plugin = new TestServicesPlugin( [ 'missing' => $missing ] );
+		$plugin = new TestServicesPlugin(
+			[ 'missing' => $missing ],
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( InvalidService::class );
 		$this->expectExceptionMessage(
@@ -1100,7 +1141,13 @@ class ServiceBasedPluginTest extends TestCase {
 	 * would otherwise only fail once it is first retrieved.
 	 */
 	public function test_a_service_class_that_is_not_a_service_throws(): void {
-		$plugin = new TestServicesPlugin( [ 'not_a_service' => DummyClass::class ] );
+		$plugin = new TestServicesPlugin(
+			[ 'not_a_service' => DummyClass::class ],
+			null,
+			null,
+			null,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( InvalidService::class );
 		$this->expectExceptionMessage(
@@ -1115,7 +1162,14 @@ class ServiceBasedPluginTest extends TestCase {
 	 * bound to is reported when the injector is configured.
 	 */
 	public function test_a_binding_to_a_type_that_is_not_a_subtype_throws(): void {
-		$plugin = new TestInjectorConfigurationPlugin( [ DummyInterface::class => DummyClass::class ] );
+		$plugin = new TestInjectorConfigurationPlugin(
+			[ DummyInterface::class => DummyClass::class ],
+			[],
+			[],
+			[],
+			null,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( InvalidConfiguration::class );
 		$this->expectExceptionMessage(
@@ -1149,7 +1203,14 @@ class ServiceBasedPluginTest extends TestCase {
 	public function test_a_reserved_injector_binding_in_the_composition_root_throws( string $target ): void {
 		$injector = $this->createMock( Injector::class );
 		$injector->expects( $this->never() )->method( 'bind' );
-		$plugin = new TestInjectorConfigurationPlugin( [ Injector::class => $target ], [], [], [], $injector );
+		$plugin = new TestInjectorConfigurationPlugin(
+			[ Injector::class => $target ],
+			[],
+			[],
+			[],
+			$injector,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( InvalidConfiguration::class );
 		$this->expectExceptionMessage(
@@ -1175,7 +1236,14 @@ class ServiceBasedPluginTest extends TestCase {
 
 		$injector = $this->createMock( Injector::class );
 		$injector->expects( $this->never() )->method( 'bind' );
-		$plugin = new TestInjectorConfigurationPlugin( [], [], [], [], $injector );
+		$plugin = new TestInjectorConfigurationPlugin(
+			[],
+			[],
+			[],
+			[],
+			$injector,
+			$this->exception_boundary( true )
+		);
 
 		$this->expectException( InvalidConfiguration::class );
 		$this->expectExceptionMessage(

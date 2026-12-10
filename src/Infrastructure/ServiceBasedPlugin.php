@@ -18,6 +18,8 @@ use MWPD\BasicScaffold\Infrastructure\Asset\AssetContext;
 use MWPD\BasicScaffold\Infrastructure\Asset\AssetLocation;
 use MWPD\BasicScaffold\Infrastructure\Asset\Assets;
 use MWPD\BasicScaffold\Infrastructure\Asset\WordPressAssets;
+use MWPD\BasicScaffold\Infrastructure\Failure\FailureSite;
+use MWPD\BasicScaffold\Infrastructure\Failure\WordPressExceptionBoundary;
 use MWPD\BasicScaffold\Infrastructure\Injector\SimpleInjector;
 use MWPD\BasicScaffold\Infrastructure\Injector\SimpleInjectorFactory;
 use MWPD\BasicScaffold\Infrastructure\Lifecycle\LifecycleScope;
@@ -89,6 +91,15 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * @var non-empty-string
 	 */
 	public const DELEGATIONS_FILTER = 'delegations';
+
+	/**
+	 * Action fired when the exception boundary contains a failure outside debug mode.
+	 *
+	 * Prefixed with HOOK_PREFIX (for example, `mwpd.basic_scaffold.failure_contained`).
+	 *
+	 * @var non-empty-string
+	 */
+	public const FAILURE_CONTAINED_ACTION = 'failure_contained';
 
 	/**
 	 * Identifier for the injector service.
@@ -182,6 +193,18 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * asked once it is registered.
 	 */
 	private const ASSET_PRIORITY = 10;
+
+	/**
+	 * Per-service registration states tracked explicitly instead of relying on
+	 * container membership alone, so a failing register() neither leaves a
+	 * half-registered service in the container nor allows re-entrant double
+	 * registration.
+	 */
+	private const STATE_REGISTERING = 'registering';
+
+	private const STATE_REGISTERED = 'registered';
+
+	private const STATE_FAILED = 'failed';
 
 	/**
 	 * Whether to enable filtering of the injector configuration.
@@ -326,40 +349,105 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	private bool $dispatching_assets = false;
 
 	/**
+	 * Exception boundary applied at the plugin's WordPress runtime edges.
+	 */
+	private ExceptionBoundary $exception_boundary;
+
+	/**
+	 * Whether the caller supplied a custom exception boundary to the constructor.
+	 */
+	private bool $given_exception_boundary;
+
+	/**
+	 * Whether the default WordPressExceptionBoundary has been synced with the
+	 * injector-configured DebugMode.
+	 */
+	private bool $exception_boundary_synced = false;
+
+	/**
+	 * Explicit registration state of each service that has started registering.
+	 *
+	 * @var array<string,self::STATE_*>
+	 */
+	private array $service_states = [];
+
+	/**
+	 * Pending services skipped because a dependency failed during registration.
+	 *
+	 * @var array<string,true>
+	 */
+	private array $skipped_for_failed_dependency = [];
+
+	/**
+	 * Whether a whole-run registration failure aborted further scheduling in
+	 * this request.
+	 */
+	private bool $registration_aborted = false;
+
+	/**
+	 * First registration failure contained in this request, rethrown if a
+	 * lifecycle event (activate/deactivate) later runs on the same instance.
+	 */
+	private ?Throwable $contained_registration_failure = null;
+
+	/**
+	 * Whether registration failures must propagate regardless of debug mode,
+	 * as during activate() and deactivate().
+	 */
+	private bool $propagate_registration_failures = false;
+
+	/**
+	 * Failure thrown by a third-party listener on one of the plugin's own
+	 * configuration filters, which must never be caught by the plugin's boundary.
+	 */
+	private ?Throwable $external_filter_failure = null;
+
+	/**
+	 * Failure already handled and rethrown by an inner boundary call, so an
+	 * outer catch does not pass it to the boundary a second time.
+	 */
+	private ?Throwable $propagating_failure = null;
+
+	/**
 	 * Instantiate a Plugin object.
 	 *
-	 * @param bool                  $enable_filters    Optional. Whether to
-	 *                                                 enable filtering of the
-	 *                                                 injector configuration.
-	 * @param Injector|null         $injector          Optional. Injector
-	 *                                                 instance to use.
-	 * @param ServiceContainer|null $service_container Optional. Service
-	 *                                                 container instance to
-	 *                                                 use.
-	 * @param SiteRunner|null       $site_runner       Optional. Runner that
-	 *                                                 visits the sites of a
-	 *                                                 multisite lifecycle
-	 *                                                 event.
-	 * @param InjectorFactory|null  $injector_factory  Optional. Factory for
-	 *                                                 the fresh injector of
-	 *                                                 each scoped lifecycle
-	 *                                                 call. Required with a
-	 *                                                 custom injector once a
-	 *                                                 service implements a
-	 *                                                 scoped lifecycle
-	 *                                                 interface.
-	 * @param RegistrationLog|null  $registration_log  Optional. Log to record
-	 *                                                 the registration in
-	 *                                                 while a service
-	 *                                                 observes it. Without
-	 *                                                 one, the plugin makes a
-	 *                                                 SimpleRegistrationLog
-	 *                                                 when it is needed.
-	 * @param Assets|null           $assets            Optional. Loader that
-	 *                                                 hands the assets of
-	 *                                                 HasAssets services to
-	 *                                                 WordPress. Defaults to
-	 *                                                 WordPressAssets.
+	 * @param bool                   $enable_filters    Optional. Whether to
+	 *                                                  enable filtering of the
+	 *                                                  injector configuration.
+	 * @param Injector|null          $injector          Optional. Injector
+	 *                                                  instance to use.
+	 * @param ServiceContainer|null  $service_container Optional. Service
+	 *                                                  container instance to
+	 *                                                  use.
+	 * @param SiteRunner|null        $site_runner       Optional. Runner that
+	 *                                                  visits the sites of a
+	 *                                                  multisite lifecycle
+	 *                                                  event.
+	 * @param InjectorFactory|null   $injector_factory  Optional. Factory for
+	 *                                                  the fresh injector of
+	 *                                                  each scoped lifecycle
+	 *                                                  call. Required with a
+	 *                                                  custom injector once a
+	 *                                                  service implements a
+	 *                                                  scoped lifecycle
+	 *                                                  interface.
+	 * @param RegistrationLog|null   $registration_log  Optional. Log to record
+	 *                                                  the registration in
+	 *                                                  while a service
+	 *                                                  observes it. Without
+	 *                                                  one, the plugin makes a
+	 *                                                  SimpleRegistrationLog
+	 *                                                  when it is needed.
+	 * @param Assets|null            $assets             Optional. Loader that
+	 *                                                   hands the assets of
+	 *                                                   HasAssets services to
+	 *                                                   WordPress. Defaults to
+	 *                                                   WordPressAssets.
+	 * @param ExceptionBoundary|null $exception_boundary Optional. Runtime
+	 *                                                   exception boundary for
+	 *                                                   registration, assets and
+	 *                                                   guarded hooks. Defaults
+	 *                                                   to WordPressExceptionBoundary.
 	 */
 	public function __construct(
 		bool $enable_filters = true,
@@ -368,7 +456,8 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 		?SiteRunner $site_runner = null,
 		?InjectorFactory $injector_factory = null,
 		?RegistrationLog $registration_log = null,
-		?Assets $assets = null
+		?Assets $assets = null,
+		?ExceptionBoundary $exception_boundary = null
 	) {
 		/*
 		 * We use what is commonly referred to as a "poka-yoke" here.
@@ -403,6 +492,10 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 		$this->injector_factory_matches = null === $injector || null !== $injector_factory;
 		$this->given_registration_log   = $registration_log;
 		$this->assets                   = $assets ?? new WordPressAssets();
+		$this->given_exception_boundary = null !== $exception_boundary;
+		$this->exception_boundary       = $exception_boundary ?? new WordPressExceptionBoundary(
+			static::HOOK_PREFIX . static::FAILURE_CONTAINED_ACTION
+		);
 	}
 
 	/**
@@ -454,7 +547,7 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 */
 	public function activate_in( LifecycleScope $scope ): void {
 		$this->register_uninstall_callback();
-		$this->register_services();
+		$this->ensure_services_registered_for_lifecycle();
 
 		foreach ( $this->get_lifecycle_services( Activateable::class ) as $service ) {
 			if ( $service instanceof Activateable ) {
@@ -522,7 +615,7 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * @throws InvalidService If a service is not valid.
 	 */
 	public function deactivate_in( LifecycleScope $scope ): void {
-		$this->register_services();
+		$this->ensure_services_registered_for_lifecycle();
 
 		if ( $this->declares( SiteDeactivateable::class ) ) {
 			$this->site_runner->run_on_sites(
@@ -771,6 +864,12 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 			$graph_injector = $graph_injector->delegate(
 				RegistrationReport::class,
 				fn(): RegistrationReport => $this->get_registration_report()
+			);
+
+			// The exception boundary is the plugin's, as in its own graph.
+			$graph_injector = $graph_injector->delegate(
+				ExceptionBoundary::class,
+				fn(): ExceptionBoundary => $this->resolve_exception_boundary()
 			);
 
 			$this->resolving_injector = $graph_injector;
@@ -1227,6 +1326,32 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	}
 
 	/**
+	 * Ensure services are registered before dispatching a lifecycle event,
+	 * propagating any registration failure in both debug modes.
+	 *
+	 * If registration already ran earlier in the request and contained a
+	 * failure outside debug mode, that failure is rethrown here so activation
+	 * or deactivation never operates on a broken or partial service map.
+	 *
+	 * @throws Throwable Any registration failure, in both debug modes.
+	 */
+	private function ensure_services_registered_for_lifecycle(): void {
+		if ( null !== $this->contained_registration_failure ) {
+			$failure = $this->contained_registration_failure;
+			throw $failure;
+		}
+
+		$previous                              = $this->propagate_registration_failures;
+		$this->propagate_registration_failures = true;
+
+		try {
+			$this->register_services();
+		} finally {
+			$this->propagate_registration_failures = $previous;
+		}
+	}
+
+	/**
 	 * Register the individual services of this plugin.
 	 *
 	 * All filtered declarations are resolved once, in declaration order, and
@@ -1236,8 +1361,15 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * fail before an earlier unknown dependency. Injector setup and resolver
 	 * side effects are not rolled back if validation fails.
 	 *
-	 * @throws InvalidConfiguration If the services or injector configuration is invalid.
-	 * @throws InvalidService If a service is not valid.
+	 * Outside debug mode on normal requests, failures during configuration,
+	 * normalization, dependency resolution, or individual service registration
+	 * are routed through the plugin's ExceptionBoundary instead of taking down
+	 * the request. Exceptions thrown by third-party listeners on the plugin's
+	 * configuration filters still propagate unchanged, as do registration
+	 * failures reached through activation or deactivation.
+	 *
+	 * @throws Throwable Any registration failure when debug mode is on or during
+	 *                   activation/deactivation, or any third-party filter failure.
 	 */
 	public function register_services(): void {
 		/*
@@ -1246,96 +1378,121 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 		 * explicitly: the container cannot tell, because one passed into the
 		 * constructor may hold entries before registration starts.
 		 *
-		 * The flag is set before any work, so a registration that throws
-		 * part-way is not retried by a later call either: the exception is
-		 * the report, and running the steps again on a half-configured
-		 * injector would not make the plugin whole.
+		 * The flag is set before any work, so a registration that fails
+		 * part-way is not retried by a later call either: running the steps
+		 * again on a half-configured injector would not make the plugin whole.
 		 */
 		if ( $this->services_registered || $this->lifecycle_only ) {
 			return;
 		}
 
 		$this->services_registered = true;
+		$this->propagating_failure = null;
+		$phase                     = 'configure_injector';
 
-		/*
-		 * The injector is configured here rather than in the constructor. The
-		 * plugin is constructed while its main file is being included, when
-		 * plugins loaded after it have had no chance yet to hook into the
-		 * injector filters (principle 12). Here, they have. Callables in the
-		 * configuration also receive the service container, which is fully set
-		 * up by now. The bail-out above keeps this from running twice.
-		 */
-		$this->injector = $this->configure_injector( $this->injector );
+		try {
+			/*
+			 * The injector is configured here rather than in the constructor. The
+			 * plugin is constructed while its main file is being included, when
+			 * plugins loaded after it have had no chance yet to hook into the
+			 * injector filters (principle 12). Here, they have. Callables in the
+			 * configuration also receive the service container, which is fully set
+			 * up by now. The bail-out above keeps this from running twice.
+			 */
+			$this->injector = $this->configure_injector( $this->injector );
 
-		/*
-		 * A constructor parameter typed Injector receives the plugin's own
-		 * injector, whichever implementation was passed in, instead of a
-		 * static service locator (principle 5). Set up after the composition
-		 * root's configuration, it reaches every plugin and replaces any
-		 * delegation for Injector. The callable reads the property, so it
-		 * also holds for an injector whose methods return a configured copy.
-		 */
-		$this->injector = $this->injector->delegate(
-			Injector::class,
-			fn(): Injector => $this->injector
-		);
+			/*
+			 * A constructor parameter typed Injector receives the plugin's own
+			 * injector, whichever implementation was passed in, instead of a
+			 * static service locator (principle 5). Set up after the composition
+			 * root's configuration, it reaches every plugin and replaces any
+			 * delegation for Injector. The callable reads the property, so it
+			 * also holds for an injector whose methods return a configured copy.
+			 */
+			$this->injector = $this->injector->delegate(
+				Injector::class,
+				fn(): Injector => $this->injector
+			);
 
-		/*
-		 * A constructor parameter typed RegistrationReport receives the log the
-		 * registration is recorded in, but only through its read-only
-		 * interface: RegistrationLog itself is not handed out, so no service
-		 * can write to the history it reads. The log only exists while a
-		 * service observes the registration, see observe_registration().
-		 */
-		$this->injector = $this->injector->delegate(
-			RegistrationReport::class,
-			fn(): RegistrationReport => $this->get_registration_report()
-		);
+			/*
+			 * A constructor parameter typed RegistrationReport receives the log the
+			 * registration is recorded in, but only through its read-only
+			 * interface: RegistrationLog itself is not handed out, so no service
+			 * can write to the history it reads. The log only exists while a
+			 * service observes the registration, see observe_registration().
+			 */
+			$this->injector = $this->injector->delegate(
+				RegistrationReport::class,
+				fn(): RegistrationReport => $this->get_registration_report()
+			);
 
-		// Add the injector as the very first service.
-		$this->service_container->put(
-			static::SERVICE_PREFIX . static::INJECTOR_ID,
-			$this->injector
-		);
+			/*
+			 * A constructor parameter typed ExceptionBoundary receives the plugin's
+			 * own boundary so registration, assets, and guarded hooks share one
+			 * failure policy and DebugMode.
+			 */
+			$this->injector = $this->injector->delegate(
+				ExceptionBoundary::class,
+				fn(): ExceptionBoundary => $this->resolve_exception_boundary()
+			);
 
-		$services = $this->resolve_services();
+			// Add the injector as the very first service.
+			$this->service_container->put(
+				static::SERVICE_PREFIX . static::INJECTOR_ID,
+				$this->injector
+			);
 
-		$this->check_lifecycle_configuration( $services );
-		$this->hook_site_lifecycle( $services );
-		$this->observe_registration( $services );
-		$this->hook_asset_contexts( $services );
+			$phase    = 'resolve_services';
+			$services = $this->resolve_services();
 
-		$this->services         = [];
-		$this->pending_services = [];
+			$phase = 'lifecycle_configuration';
+			$this->check_lifecycle_configuration( $services );
+			$this->hook_site_lifecycle( $services );
+			$this->observe_registration( $services );
+			$this->hook_asset_contexts( $services );
 
-		// The first pass goes through the services in the order they were
-		// provided, and sets aside those whose dependencies come later.
-		foreach ( $services as $id => $class_name ) {
-			$this->services[ $id ] = $class_name;
+			$this->services         = [];
+			$this->pending_services = [];
 
-			// Only services with dependencies can have to wait, so only those
-			// are checked, and only those ever become pending.
-			if ( is_a( $class_name, HasDependencies::class, true )
-				&& ! $this->dependencies_are_met( $id, $class_name, $services ) ) {
-				$this->pending_services[ $id ] = $class_name;
+			$phase = 'schedule';
 
-				if ( null !== $this->registration_log ) {
-					$this->record(
-						RegistrationRecord::waiting_for_dependencies(
-							$id,
-							$class_name,
-							array_keys( $this->collect_missing_dependencies( $class_name, $services ) )
-						)
-					);
+			// The first pass goes through the services in the order they were
+			// provided, and sets aside those whose dependencies come later.
+			foreach ( $services as $id => $class_name ) {
+				$this->services[ $id ] = $class_name;
+
+				// Only services with dependencies can have to wait, so only those
+				// are checked, and only those ever become pending.
+				if ( is_a( $class_name, HasDependencies::class, true )
+					&& ! $this->dependencies_are_met( $id, $class_name, $services ) ) {
+					$this->pending_services[ $id ] = $class_name;
+
+					if ( null !== $this->registration_log ) {
+						$this->record(
+							RegistrationRecord::waiting_for_dependencies(
+								$id,
+								$class_name,
+								array_keys( $this->collect_missing_dependencies( $class_name, $services ) )
+							)
+						);
+					}
+
+					continue;
 				}
 
-				continue;
+				$this->schedule_potential_service_registration( $id, $class_name );
 			}
 
-			$this->schedule_potential_service_registration( $id, $class_name );
-		}
+			$phase = 'dependencies';
+			$this->register_pending_services();
+		} catch ( Throwable $failure ) {
+			if ( $this->should_rethrow_directly( $failure ) ) {
+				throw $failure;
+			}
 
-		$this->register_pending_services();
+			$this->registration_aborted = true;
+			$this->handle_contained_failure( $failure, FailureSite::for_registration( $phase ) );
+		}
 	}
 
 	/**
@@ -1350,22 +1507,7 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 		$services = $this->get_service_classes();
 
 		if ( $this->enable_filters ) {
-			/**
-			 * Filter the default services that make up this plugin.
-			 *
-			 * This can be used to add services to the service container for
-			 * this plugin.
-			 *
-			 * @param array<string,class-string|callable> $services Associative array of
-			 *                                                      identifiers mapped to
-			 *                                                      fully qualified class
-			 *                                                      names or callables.
-			 * @psalm-suppress InvalidArgument
-			 */
-			$services = \apply_filters(
-				static::HOOK_PREFIX . static::SERVICES_FILTER,
-				$services
-			);
+			$services = $this->apply_plugin_filter( static::SERVICES_FILTER, $services );
 		}
 
 		return $this->normalize_services( $services );
@@ -1428,59 +1570,76 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * again after each registration action they wait for, once the delayed
 	 * services hooked to that action have been registered.
 	 *
-	 * @throws InvalidService If a dependency is not recognized.
-	 * @throws FailedToResolveDependencies If the dependencies of a service can
-	 *                                     never be met.
+	 * @throws Throwable Any dependency resolution failure when debug mode is on
+	 *                   or during activation/deactivation.
 	 */
 	private function register_pending_services(): void {
-		$services = $this->services;
+		if ( $this->registration_aborted ) {
+			return;
+		}
 
-		do {
-			$scheduled_any = false;
+		try {
+			$services = $this->services;
 
-			foreach ( $this->pending_services as $id => $class_name ) {
-				if ( ! $this->dependencies_are_met( $id, $class_name, $services ) ) {
+			do {
+				$scheduled_any = false;
+
+				foreach ( $this->pending_services as $id => $class_name ) {
+					if ( ! $this->dependencies_are_met( $id, $class_name, $services ) ) {
+						continue;
+					}
+
+					unset( $this->pending_services[ $id ] );
+					$this->schedule_potential_service_registration( $id, $class_name );
+					$scheduled_any = true;
+				}
+			} while ( $scheduled_any );
+
+			$this->drop_or_report_unregistrable_services();
+
+			$missing_dependencies = [];
+			$awaited_actions      = $this->collect_awaited_actions( $missing_dependencies );
+
+			if ( null !== $this->registration_log ) {
+				$this->record_pending_services( $awaited_actions, $missing_dependencies );
+			}
+
+			$all_awaited_actions = [];
+
+			foreach ( $awaited_actions as $actions ) {
+				$all_awaited_actions += $actions;
+			}
+
+			foreach ( array_keys( $all_awaited_actions ) as $action ) {
+				if ( isset( $this->resumption_actions[ $action ] ) ) {
 					continue;
 				}
 
-				unset( $this->pending_services[ $id ] );
-				$this->schedule_potential_service_registration( $id, $class_name );
-				$scheduled_any = true;
+				$this->resumption_actions[ $action ] = true;
+
+				// The latest priority, so that the delayed services hooked to this
+				// action are registered by the time the pending ones are checked.
+				\add_action(
+					$action,
+					function (): void {
+						if ( $this->registration_aborted ) {
+							return;
+						}
+
+						$this->propagating_failure = null;
+						$this->register_pending_services();
+					},
+					PHP_INT_MAX,
+					0
+				);
 			}
-		} while ( $scheduled_any );
-
-		$this->drop_or_report_unregistrable_services();
-
-		$missing_dependencies = [];
-		$awaited_actions      = $this->collect_awaited_actions( $missing_dependencies );
-
-		if ( null !== $this->registration_log ) {
-			$this->record_pending_services( $awaited_actions, $missing_dependencies );
-		}
-
-		$all_awaited_actions = [];
-
-		foreach ( $awaited_actions as $actions ) {
-			$all_awaited_actions += $actions;
-		}
-
-		foreach ( array_keys( $all_awaited_actions ) as $action ) {
-			if ( isset( $this->resumption_actions[ $action ] ) ) {
-				continue;
+		} catch ( Throwable $failure ) {
+			if ( $this->should_rethrow_directly( $failure ) ) {
+				throw $failure;
 			}
 
-			$this->resumption_actions[ $action ] = true;
-
-			// The latest priority, so that the delayed services hooked to this
-			// action are registered by the time the pending ones are checked.
-			\add_action(
-				$action,
-				function (): void {
-					$this->register_pending_services();
-				},
-				PHP_INT_MAX,
-				0
-			);
+			$this->registration_aborted = true;
+			$this->handle_contained_failure( $failure, FailureSite::for_registration( 'dependencies' ) );
 		}
 	}
 
@@ -1510,6 +1669,22 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 					continue;
 				}
 
+				// A dependency that failed during registration (or was itself
+				// skipped because of one) already went through the exception
+				// boundary, so its dependents are skipped cleanly without
+				// reporting FailedToResolveDependencies.
+				if ( $this->is_unavailable_from_failure( $dependency_id ) ) {
+					unset( $this->pending_services[ $id ] );
+					$this->skipped_for_failed_dependency[ $id ] = true;
+					$dropped_any                                = true;
+
+					if ( null !== $this->registration_log ) {
+						$this->record( RegistrationRecord::dropped( $id, $class_name, $dependency_id ) );
+					}
+
+					continue;
+				}
+
 				if ( is_a( $class_name, Conditional::class, true ) ) {
 					// A delayed service may only be asked whether it is needed
 					// once its registration action has run.
@@ -1518,7 +1693,23 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 						continue;
 					}
 
-					if ( ! $class_name::is_needed() ) {
+					try {
+						$is_needed = $class_name::is_needed();
+					} catch ( Throwable $failure ) {
+						unset( $this->pending_services[ $id ] );
+						$this->service_states[ $id ] = self::STATE_FAILED;
+						$dropped_any                 = true;
+
+						if ( null !== $this->registration_log ) {
+							$this->record( RegistrationRecord::failed_during_registration( $id, $class_name ) );
+						}
+
+						$this->handle_contained_failure( $failure, FailureSite::for_service( $id, 'is_needed' ) );
+
+						continue;
+					}
+
+					if ( ! $is_needed ) {
 						unset( $this->pending_services[ $id ] );
 						$dropped_any = true;
 
@@ -1537,6 +1728,17 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 				throw FailedToResolveDependencies::for_unregistered_dependency( $id, $dependency_id );
 			}
 		} while ( $dropped_any );
+	}
+
+	/**
+	 * Check whether a service failed during registration or was skipped
+	 * because one of its dependencies did.
+	 *
+	 * @param string $id Service identifier.
+	 */
+	private function is_unavailable_from_failure( string $id ): bool {
+		return self::STATE_FAILED === ( $this->service_states[ $id ] ?? null )
+			|| isset( $this->skipped_for_failed_dependency[ $id ] );
 	}
 
 	/**
@@ -1746,7 +1948,12 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 				\add_action(
 					$registration_action,
 					function () use ( $id, $class_name, $registration_priority ): void {
+						if ( $this->registration_aborted ) {
+							return;
+						}
+
 						unset( $this->hooked_services[ $id ] );
+						$this->propagating_failure = null;
 						$this->maybe_register_service( $id, $class_name );
 
 						// At the last priority, this can run after the pending
@@ -1779,8 +1986,21 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * @param class-string $class_name Class of the service to register.
 	 */
 	protected function maybe_register_service( string $id, string $class_name ): void {
-		// Ensure we don't register the same service more than once.
+		if ( $this->registration_aborted ) {
+			return;
+		}
+
+		// Ensure a service that is already registering (re-entrant call),
+		// already registered, or already failed in this request is never
+		// registered or retried a second time (principle 11).
+		if ( isset( $this->service_states[ $id ] ) ) {
+			return;
+		}
+
+		// A container passed in already filled holds a service we did not build.
 		if ( $this->service_container->has( $id ) ) {
+			$this->service_states[ $id ] = self::STATE_REGISTERED;
+
 			if ( null !== $this->registration_log ) {
 				$this->record( RegistrationRecord::registered( $id, $class_name ) );
 			}
@@ -1790,21 +2010,44 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 			return;
 		}
 
-		// Only instantiate services that are actually needed.
-		if ( is_a( $class_name, Conditional::class, true ) && ! $class_name::is_needed() ) {
-			if ( null !== $this->registration_log ) {
-				$this->record( RegistrationRecord::not_needed( $id, $class_name ) );
+		$this->service_states[ $id ] = self::STATE_REGISTERING;
+		$phase                       = 'is_needed';
+
+		try {
+			// Only instantiate services that are actually needed.
+			if ( is_a( $class_name, Conditional::class, true ) && ! $class_name::is_needed() ) {
+				unset( $this->service_states[ $id ] );
+
+				if ( null !== $this->registration_log ) {
+					$this->record( RegistrationRecord::not_needed( $id, $class_name ) );
+				}
+
+				return;
 			}
+
+			$phase   = 'instantiate';
+			$service = $this->instantiate_service( $class_name );
+
+			if ( $service instanceof Registerable ) {
+				$phase = 'register';
+				$service->register();
+			}
+		} catch ( Throwable $failure ) {
+			$this->service_states[ $id ] = self::STATE_FAILED;
+
+			if ( null !== $this->registration_log ) {
+				$this->record( RegistrationRecord::failed_during_registration( $id, $class_name ) );
+			}
+
+			$this->handle_contained_failure( $failure, FailureSite::for_service( $id, $phase ) );
 
 			return;
 		}
 
-		$service = $this->instantiate_service( $class_name );
+		// Put the service into the container only once register() has returned,
+		// so dependents never observe a half-registered service.
 		$this->service_container->put( $id, $service );
-
-		if ( $service instanceof Registerable ) {
-			$service->register();
-		}
+		$this->service_states[ $id ] = self::STATE_REGISTERED;
 
 		if ( null !== $this->registration_log ) {
 			$this->record( RegistrationRecord::registered( $id, $class_name ) );
@@ -2100,8 +2343,14 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 				$this->assets->enqueue( $asset, $location );
 			}
 		} catch ( Throwable $exception ) {
-			if ( $this->resolve_debug_mode()->is_debug_mode() ) {
-				throw $exception;
+			try {
+				$this->resolve_exception_boundary()->contain(
+					$exception,
+					FailureSite::for_assets( $id, $context )
+				);
+			} catch ( Throwable $thrown ) {
+				$this->propagating_failure = $thrown;
+				throw $thrown;
 			}
 		}
 	}
@@ -2119,8 +2368,8 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	}
 
 	/**
-	 * Get the debug mode the asset loading checks, asked once, the first time
-	 * it is needed.
+	 * Get the debug mode the plugin's own error boundaries check, asked once,
+	 * the first time it is needed.
 	 */
 	private function resolve_debug_mode(): DebugMode {
 		if ( null === $this->debug_mode ) {
@@ -2128,6 +2377,87 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 		}
 
 		return $this->debug_mode;
+	}
+
+	/**
+	 * Get the plugin's runtime exception boundary, syncing the built-in default
+	 * with the injector-configured DebugMode once on first use.
+	 */
+	private function resolve_exception_boundary(): ExceptionBoundary {
+		if ( ! $this->given_exception_boundary
+			&& ! $this->exception_boundary_synced
+			&& $this->exception_boundary instanceof WordPressExceptionBoundary ) {
+			$debug_mode                      = $this->resolve_debug_mode();
+			$this->exception_boundary        = $this->exception_boundary->with_debug_mode( $debug_mode );
+			$this->exception_boundary_synced = true;
+		}
+
+		return $this->exception_boundary;
+	}
+
+	/**
+	 * Record a registration failure and route it through the exception boundary,
+	 * or rethrow it directly during lifecycle events.
+	 *
+	 * @param Throwable   $failure Failure that occurred during registration.
+	 * @param FailureSite $site    Where in registration the failure occurred.
+	 *
+	 * @throws Throwable Rethrows when propagating for lifecycle events, when
+	 *                   debug mode is on, or when a diagnostic listener throws.
+	 */
+	private function handle_contained_failure( Throwable $failure, FailureSite $site ): void {
+		if ( null === $this->contained_registration_failure ) {
+			$this->contained_registration_failure = $failure;
+		}
+
+		if ( $this->propagate_registration_failures ) {
+			$this->propagating_failure = $failure;
+			throw $failure;
+		}
+
+		try {
+			$this->resolve_exception_boundary()->contain( $failure, $site );
+		} catch ( Throwable $thrown ) {
+			$this->propagating_failure = $thrown;
+			throw $thrown;
+		}
+	}
+
+	/**
+	 * Check whether a caught failure came from an external filter listener or
+	 * was already handled and rethrown by an inner boundary call.
+	 *
+	 * @param Throwable $failure Caught failure.
+	 * @return bool Whether to rethrow directly without passing to the boundary again.
+	 */
+	private function should_rethrow_directly( Throwable $failure ): bool {
+		if ( $failure === $this->external_filter_failure ) {
+			$this->external_filter_failure = null;
+
+			return true;
+		}
+
+		return $failure === $this->propagating_failure;
+	}
+
+	/**
+	 * Apply one of the plugin's own configuration filters so an exception thrown
+	 * by a third-party listener propagates unchanged instead of being contained
+	 * by the plugin's boundary.
+	 *
+	 * @param non-empty-string $filter Filter suffix appended to HOOK_PREFIX.
+	 * @param mixed            $value  Default value passed through the filter.
+	 * @return mixed Filtered value.
+	 *
+	 * @throws Throwable Any exception thrown by a filter listener.
+	 */
+	private function apply_plugin_filter( string $filter, $value ) {
+		try {
+			return \apply_filters( static::HOOK_PREFIX . $filter, $value );
+		} catch ( Throwable $failure ) {
+			$this->external_filter_failure = $failure;
+			throw $failure;
+		}
 	}
 
 	/**
@@ -2209,72 +2539,10 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 		$delegations      = $this->get_delegations();
 
 		if ( $this->enable_filters ) {
-			/**
-			 * Filter the default bindings that are provided by the plugin.
-			 *
-			 * This can be used to swap implementations out for alternatives.
-			 *
-			 * @param array<class-string,class-string|callable> $bindings Associative array of
-			 *                                                            interface =>
-			 *                                                            implementation
-			 *                                                            bindings. Both
-			 *                                                            should be FQCNs.
-			 * @return array<class-string,class-string|callable> Modified bindings.
-			 * @psalm-suppress InvalidArgument
-			 */
-			$bindings = \apply_filters(
-				static::HOOK_PREFIX . static::BINDINGS_FILTER,
-				$bindings
-			);
-
-			/**
-			 * Filter the default argument bindings that are provided by the
-			 * plugin.
-			 *
-			 * This can be used to override scalar values.
-			 *
-			 * @param array<array<string, mixed>> $arguments Associative array of
-			 *                                               class => arguments
-			 *                                               mappings. The arguments
-			 *                                               array maps argument names
-			 *                                               to values.
-			 * @return array<array<string, mixed>> Modified arguments.
-			 */
-			$arguments = \apply_filters(
-				static::HOOK_PREFIX . static::ARGUMENTS_FILTER,
-				$arguments
-			);
-
-			/**
-			 * Filter the instances that are shared by default by the plugin.
-			 *
-			 * This can be used to turn objects that were added externally into
-			 * shared instances.
-			 *
-			 * @param array<class-string|callable> $shared_instances Array of FQCNs to turn
-			 *                                              into shared objects.
-			 * @return array<class-string|callable> Modified shared instances.
-			 * @psalm-suppress InvalidArgument
-			 */
-			$shared_instances = \apply_filters(
-				static::HOOK_PREFIX . static::SHARED_INSTANCES_FILTER,
-				$shared_instances
-			);
-
-			/**
-			 * Filter the delegations that are provided by the plugin.
-			 *
-			 * This can be used to override the default delegation logic for a
-			 * class.
-			 *
-			 * @param array<class-string,callable> $delegations Associative array of class =>
-			 *                                                  callable mappings.
-			 * @return array<class-string,callable> Modified delegations.
-			 */
-			$delegations = \apply_filters(
-				static::HOOK_PREFIX . static::DELEGATIONS_FILTER,
-				$delegations
-			);
+			$bindings         = $this->apply_plugin_filter( static::BINDINGS_FILTER, $bindings );
+			$arguments        = $this->apply_plugin_filter( static::ARGUMENTS_FILTER, $arguments );
+			$shared_instances = $this->apply_plugin_filter( static::SHARED_INSTANCES_FILTER, $shared_instances );
+			$delegations      = $this->apply_plugin_filter( static::DELEGATIONS_FILTER, $delegations );
 		}
 
 		$injector = $this->parse_bindings( $bindings, $injector );

@@ -291,11 +291,9 @@ locator. It depends on which side of the graph's edge the code is on:
   gets the plugin through the plugin factory and delegates at once to instance
   methods, as the activation hooks in `basic-scaffold.php` and the
   uninstall bridge `BasicScaffoldUninstallHook::uninstall()` (`src/BasicScaffoldUninstallHook.php`) do. A bridge
-  holds no state and no logic of its own, and it is where exceptions have to
-  be caught before control goes back to WordPress (principle 10); the
-  activation hooks do not do that yet (#143). The scoped lifecycle events,
-  uninstall included, are the approved exception: their failures propagate,
-  as principle 10 explains.
+  holds no state and no logic of its own. Activation, deactivation and
+  uninstall propagate exceptions on purpose in both debug modes, as principle 10
+  explains.
 - **Outside the plugin**, in a theme or another plugin, there is no bridge.
   That code integrates through the plugin's hooks (principle 13), never by
   reaching into the graph. The plugin factory and `Plugin::get_container()`
@@ -483,34 +481,47 @@ the code falls back to how WordPress works:
   the site keeps working. A view that fails renders nothing. That field or
   notice is still broken, but the page around it is not taken down with it.
 
-**Views and assets already work this way; other callbacks do not yet.** A view that
-cannot be created or rendered is handled inside the view system itself. In
-debug mode, the view factories rethrow the original exception, and
-`SimpleView::render()` throws `FailedToLoadView` with the template's
-exception as its cause. In production, a factory returns an `EmptyView` and a
-failing template renders an empty string, after the view has discarded the
-output buffers the template opened (`SimpleView::render()` in `src/Infrastructure/View/SimpleView.php`,
-`TemplatedViewFactory::create()` in `src/Infrastructure/View/TemplatedViewFactory.php`). The samples need no
-`try`/`catch` around rendering for that reason. Loading assets has the same
-boundary: a failure in a service's `get_assets()` or while enqueueing is
-rethrown unchanged in debug mode, and in production skips that service's
-remaining assets for the enqueue point while the other services still load
-theirs (`ServiceBasedPlugin::enqueue_assets_of()`).
+**Registration, assets and views enforce this boundary; service callbacks are covered next.**
+`ExceptionBoundary` (`src/Infrastructure/ExceptionBoundary.php`), backed by
+`WordPressExceptionBoundary` (`src/Infrastructure/Failure/WordPressExceptionBoundary.php`)
+and `FailureSite` (`src/Infrastructure/Failure/FailureSite.php`), centralizes
+the runtime policy: rethrow the original `Throwable` unchanged when debug mode
+is on, or fire the prefixed `mwpd.basic_scaffold.failure_contained` action (with
+a re-entrancy guard) and return so the caller degrades gracefully when debug
+mode is off. `ServiceBasedPlugin` delegates `ExceptionBoundary::class` to that
+shared instance and applies it across:
 
-Outside the view system and the asset loading, nothing stops an exception before it reaches
-WordPress yet. An exception thrown by a
-service's own code in a hook callback, or during registration, activation or
-deactivation, still reaches WordPress with debug mode on or off. How to catch
-those once, in the infrastructure, is open in #143.
+- **Service registration** (`ServiceBasedPlugin::register_services()`,
+  `ServiceBasedPlugin::maybe_register_service()`): a failure inside a single
+  service's `is_needed()`, construction, or `register()` is isolated to that
+  service, which never enters the container (tracked through explicit
+  registering/registered/failed state), is never retried, and causes its
+  dependents to be skipped cleanly while unrelated services still register. A
+  whole-run configuration or graph failure (invalid normalized declarations,
+  dependency cycles, unknown or unregistered dependencies) stops further
+  scheduling for the request while keeping already-registered services intact.
+  Exceptions thrown by third-party listeners on the plugin's own configuration
+  filters stay outside the boundary and propagate unchanged.
+- **Asset loading** (`ServiceBasedPlugin::enqueue_assets_of()`): a failure in
+  a service's `get_assets()` or while enqueueing rethrows unchanged in debug
+  mode, and in production reports through `ExceptionBoundary`, skips that
+  service's remaining assets for the enqueue point, and continues other
+  services.
+- **Views** (`SimpleView::render()` in `src/Infrastructure/View/SimpleView.php`,
+  `TemplatedViewFactory::create()` in `src/Infrastructure/View/TemplatedViewFactory.php`):
+  in debug mode, view factories rethrow the original exception and
+  `SimpleView::render()` throws `FailedToLoadView` with the template's
+  exception as its cause; in production, factories return `EmptyView` and a
+  failing template renders `''` after discarding any output buffers it opened.
 
-**The scoped lifecycle events are an approved exception.** A failure in a
-site- or network-scoped activation or deactivation, in the set-up of a new
-site or the clean-up of a deleted one, or in the uninstall, propagates to
-WordPress unchanged, with debug mode on and off alike
-([ruling on #34](https://github.com/mwpd/basic-scaffold/issues/34)). A
-multisite set-up that cannot do what it was asked to should fail visibly,
-rather than report a success it did not achieve. Graceful degradation would
-hide exactly that. So the plugin:
+**Lifecycle events are an approved exception and propagate in both modes.** A
+failure in activation, deactivation, site initialization/removal, or uninstall
+propagates to WordPress unchanged with debug mode on or off alike
+([ruling on #34](https://github.com/mwpd/basic-scaffold/issues/34)). If a
+registration failure was contained earlier in the same request, a later
+`activate()` or `deactivate()` call rethrows it before dispatching any service
+so lifecycle work never runs over a partial graph. For scoped events, the
+plugin:
 
 - switches back to the site that was current before it lets the exception
   leave the switched site;

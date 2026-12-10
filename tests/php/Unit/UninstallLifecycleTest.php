@@ -378,7 +378,11 @@ final class UninstallLifecycleTest extends TestCase {
 		$this->expectException( InvalidConfiguration::class );
 		$this->expectExceptionMessage( $needed_by . ' needs to know which plugin it belongs to' );
 
-		$this->plugin( $services )->without_main_file()->with_uninstall_callback( null )->register_services();
+		$this->plugin( $services )
+			->without_main_file()
+			->with_uninstall_callback( null )
+			->with_debug_mode( $this->debug_mode( true ) )
+			->register_services();
 	}
 
 	public function test_an_uninstall_service_requires_a_callback(): void {
@@ -391,6 +395,7 @@ final class UninstallLifecycleTest extends TestCase {
 
 		$this->plugin( [ 'uninstall' => UninstallService::class ] )
 			->with_uninstall_callback( null )
+			->with_debug_mode( $this->debug_mode( true ) )
 			->register_services();
 	}
 
