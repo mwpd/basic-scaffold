@@ -204,6 +204,156 @@ final class SimpleViewPresenterTest extends TestCase {
 		$this->assertStringContainsString( '<p>Partial: Outer, partial!</p>', $result );
 	}
 
+	public function test_a_nested_render_of_the_same_view_restores_the_outer_context(): void {
+		$view = $this->view( 'reentrant-context-view', true );
+
+		$outer = new class( $view ) implements Greeting {
+
+			private View $view;
+
+			private bool $nested = false;
+
+			public function __construct( View $view ) {
+				$this->view = $view;
+			}
+
+			public function greeting( string $name, string $punctuation = '!' ): string {
+				if ( ! $this->nested ) {
+					$this->nested = true;
+					$this->view->render(
+						[
+							'some_value' => 'inner-value',
+							'raw_tag'    => '<inner-raw>',
+						],
+						new FixedGreeting( 'Inner' )
+					);
+				}
+
+				return 'Outer, ' . $name . $punctuation;
+			}
+
+			public function is_formal(): bool {
+				return false;
+			}
+
+			public function emphasis(): SafeHtml {
+				return new SafeHtml( '' );
+			}
+
+			public function label(): Label {
+				return new Label( '' );
+			}
+
+			public function count_guests(): int {
+				return 0;
+			}
+
+			/**
+			 * @return list<string>
+			 */
+			public function guest_list(): array {
+				return [];
+			}
+
+			public function note(): ?string {
+				return null;
+			}
+
+			public function failing(): string {
+				return '';
+			}
+		};
+
+		$result = $view->render(
+			[
+				'some_value' => 'outer-value',
+				'raw_tag'    => '<outer-raw>',
+			],
+			$outer
+		);
+
+		$this->assertStringContainsString( '<p>Prop: outer-value</p>', $result );
+		$this->assertStringContainsString( '<p>Raw: <outer-raw></p>', $result );
+		$this->assertStringContainsString( '<span>outer-value</span>', $result );
+	}
+
+	public function test_a_failing_nested_render_of_the_same_view_restores_the_outer_context(): void {
+		$view = $this->view( 'reentrant-context-view', true );
+
+		$outer = new class( $view ) implements Greeting {
+
+			private View $view;
+
+			private bool $nested = false;
+
+			public function __construct( View $view ) {
+				$this->view = $view;
+			}
+
+			public function greeting( string $name, string $punctuation = '!' ): string {
+				if ( ! $this->nested ) {
+					$this->nested = true;
+
+					try {
+						// Missing 'some_value' throws FailedToLoadView in debug mode.
+						$this->view->render(
+							[ 'raw_tag' => '<inner-raw>' ],
+							new FixedGreeting( 'Inner' )
+						);
+					} catch ( FailedToLoadView $exception ) {
+						// Outer render catches the inner failure and keeps rendering.
+						unset( $exception );
+					}
+				}
+
+				return 'Outer, ' . $name . $punctuation;
+			}
+
+			public function is_formal(): bool {
+				return false;
+			}
+
+			public function emphasis(): SafeHtml {
+				return new SafeHtml( '' );
+			}
+
+			public function label(): Label {
+				return new Label( '' );
+			}
+
+			public function count_guests(): int {
+				return 0;
+			}
+
+			/**
+			 * @return list<string>
+			 */
+			public function guest_list(): array {
+				return [];
+			}
+
+			public function note(): ?string {
+				return null;
+			}
+
+			public function failing(): string {
+				return '';
+			}
+		};
+
+		$result = $view->render(
+			[
+				'some_value' => 'outer-value',
+				'raw_tag'    => '<outer-raw>',
+			],
+			$outer
+		);
+
+		$this->assertStringContainsString( '<p>Prop: outer-value</p>', $result );
+		$this->assertStringContainsString( '<p>Raw: <outer-raw></p>', $result );
+		$this->assertStringContainsString( '<span>outer-value</span>', $result );
+	}
+
 	public function test_a_partial_inherits_the_presenter_or_takes_its_own(): void {
 		$view = $this->view( 'presenter-with-partial-view', false );
 

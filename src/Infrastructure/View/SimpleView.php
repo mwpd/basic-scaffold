@@ -78,6 +78,12 @@ class SimpleView extends stdClass implements View {
 	private ?Presenter $presenter = null;
 
 	/**
+	 * Active render nesting depth, used to restore context on re-entrant renders
+	 * while preserving top-level post-render context reads on the view object.
+	 */
+	private int $render_depth = 0;
+
+	/**
 	 * Lowercased method names owned by SimpleTemplateScope, cached per instance.
 	 *
 	 * @var array<string, int>|null
@@ -133,12 +139,15 @@ class SimpleView extends stdClass implements View {
 	public function render( array $context = [], ?Presenter $presenter = null ): string {
 		// Add entire context as array to the current instance to pass onto
 		// partial views, and the presenter with it. The presenter only holds
-		// for this render: a presenter method can render this same view
-		// again, and the partials of this render must not inherit that
-		// inner render's presenter.
+		// for this render, and a nested (re-entrant) render of the same view
+		// restores the outer render's context as well so subsequent reads and
+		// partials in the outer template still see the outer context.
 		$previous_presenter = $this->presenter;
+		$previous_context   = $this->_context_;
+		$is_reentrant       = $this->render_depth > 0;
 		$this->_context_    = $context;
 		$this->presenter    = $presenter;
+		++$this->render_depth;
 
 		// Save the current buffering level so the view can return to it
 		// afterwards. The template might open or close buffering levels of
@@ -178,7 +187,12 @@ class SimpleView extends stdClass implements View {
 
 			return '';
 		} finally {
+			--$this->render_depth;
 			$this->presenter = $previous_presenter;
+
+			if ( $is_reentrant ) {
+				$this->_context_ = $previous_context;
+			}
 		}
 
 		// If the template closed the view's own buffer, there is nothing left
