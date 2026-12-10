@@ -1,26 +1,24 @@
 # Patterns
 
-The [design principles](design-principles.md) say why the scaffold is built
-the way it is, and the [architecture rules](architecture-rules.md) say exactly
-what the checks reject. This page answers the question in between, the one you
-arrive with: **"I need X. How do I do that here?"**
+The [design principles](design-principles.md) explain *why* the scaffold is built
+this way, and the [architecture rules](architecture-rules.md) document *what*
+the checks reject. This page answers the practical question you actually hit
+while coding: **"I need X. How do I do it here?"**
 
-Each section is named after a need, in the words you would search for. Many
-of those needs have a well-known answer elsewhere in WordPress or PHP, often
-one this scaffold rejects, so every section has the same parts:
+Each section is named after the need you would search for. Because many of
+these needs have a familiar WordPress shortcut that this scaffold deliberately
+rejects, every pattern follows the same layout:
 
-- **What people reach for**: the common answer.
-- **Why not here**: the principles and the rules that reject it.
-- **Instead**: the scaffold's pattern. Where one need hides several, the
-  section tells them apart.
-- **Proven by**: code in the scaffold that follows the pattern and passes the
-  checks.
-- **Rules**: the checks that enforce it. A rule still being built names its
-  issue.
+- **What people reach for:** the usual WordPress or PHP habit.
+- **Why not here:** the principles and rules that forbid it.
+- **Instead:** the scaffold's approach, splitting apart distinct needs where one
+  label hides several.
+- **Proven by:** working code and tests in this repository.
+- **Rules:** the automated checks enforcing the pattern.
 
-If a check stops you, its message names the principle and the rule. Look up
-what you were trying to do here before working around it. If no section fits,
-the need may be new: ask on an issue rather than inventing a workaround.
+When a check stops you, its message points to the principle and rule. Look up
+your need here before writing a workaround. If none of these sections fits,
+open an issue so the need gets a proper pattern rather than an ad-hoc hack.
 
 ## Contents
 
@@ -49,20 +47,22 @@ the need may be new: ask on an issue rather than inventing a workaround.
 
 ## I need to add a feature
 
-**What people reach for:** one more method on the main plugin class, or one
-more `if` in an existing service, so that the class grows with every feature.
+**What people reach for:** adding another method to the main plugin class, or
+adding another `if` branch to an existing service so the class expands with
+every feature.
 
 **Why not here:** [the core idea](design-principles.md#the-core-idea-complexity-that-grows-linearly)
-and [principle 4](design-principles.md#4-solid-at-the-top-wordpress-at-the-edges):
-each new condition threaded through existing code multiplies the cases that
-can go wrong. A god class is in the
-[principle 7](design-principles.md#7-show-the-alternative-to-wordpress-anti-patterns)
-table of anti-patterns.
+and [principle 4](design-principles.md#4-solid-at-the-top-wordpress-at-the-edges).
+Threading every new condition through existing code multiplies the states that
+can break. God classes are explicitly rejected under
+[principle 7](design-principles.md#7-show-the-alternative-to-wordpress-anti-patterns).
 
-**Instead:** write one new service for the feature, in its own subsystem
-namespace, and declare it in the composition root. The service decides for
-itself when it is needed and when it hooks in, through the capability
-interfaces in the sections below. No other code changes.
+**Instead:** create a dedicated service for the feature inside its own
+subsystem namespace, and register it in the composition root. The service owns
+its own lifecycle declarations through capability interfaces, leaving existing
+services untouched.
+
+![Comparison between a tangled traditional WordPress plugin and the MWPD linear service architecture](images/linear-complexity.jpg)
 
 ```php
 // src/BasicScaffoldPlugin.php
@@ -75,8 +75,8 @@ protected function get_service_classes(): array {
 }
 ```
 
-**Proven by:** `BasicScaffoldPlugin::get_service_classes()` (`src/BasicScaffoldPlugin.php`) declares the two sample
-services; neither knows about the other.
+**Proven by:** `BasicScaffoldPlugin::get_service_classes()` (`src/BasicScaffoldPlugin.php`)
+declares the two sample services; neither knows the other exists.
 
 **Rules:** `architecture.compositionRootContracts` builds every declared
 service; `architecture.dependencyDirection` keeps a subsystem on the
@@ -84,14 +84,14 @@ infrastructure's interfaces. `architecture.capabilitiesOnServices` keeps lifecyc
 capabilities on services, and `architecture.servicesDeclared` catches an
 undeclared subsystem service.
 
-**Migration:** When updating a generated plugin, service declaration resolvers now all run
-once, in declaration order, before any configured service is scheduled or
-checked for dependencies. Prefer resolvers that compute class names without
-depending on earlier services being registered. The whole filtered map is
-validated first so dependency overrides can trust every entry, including later
-ones. A later invalid declaration can now fail before an earlier unknown
-dependency, and prevents earlier services from being scheduled. This does not
-roll back resolver side effects or the injector setup that already ran.
+**Migration:** When updating a generated plugin, note that service declaration
+resolvers now run once up front, in declaration order, before any service is
+scheduled or dependency-checked. Write resolvers that compute class names
+without relying on earlier services being registered. Validating the filtered
+map first guarantees dependency overrides see consistent entries, which also
+means a later invalid declaration fails before an earlier unknown dependency
+and stops earlier services from being scheduled (without rolling back resolver
+side effects or injector setup that already ran).
 
 ## I need to add hooks
 
@@ -203,12 +203,14 @@ and the lifecycle facts in [the core idea](design-principles.md#what-the-wordpre
 many conditions only answer once a certain action has run. `is_singular()`, for
 example, means nothing before the query.
 
-**Instead:** implement `Delayed` and name the action in
-`get_registration_action()`. The plugin waits for it, or registers at once if
-it has already fired, and only then asks `is_needed()` and builds the service.
-`get_registration_priority()` places the service among the action's other
-callbacks; the `DefaultRegistrationPriority` trait supplies WordPress's default
-of 10 for a service that has no reason to choose.
+**Instead:** implement `Delayed` and return the target hook from
+`get_registration_action()`. The plugin waits for that action (or registers
+immediately if it has already fired), then checks `is_needed()` before building
+the service. `get_registration_priority()` sets the hook priority; use the
+`DefaultRegistrationPriority` trait when WordPress's default priority of 10 is
+fine.
+
+![Request timeline showing an unneeded admin service skipped before instantiation while a delayed frontend service waits for the wp hook](images/decide-before-you-build.jpg)
 
 ```php
 final class SampleLoopService implements Service, Registerable, Conditional, Delayed {
@@ -416,6 +418,8 @@ Three things to know:
 activated in. When the work belongs in each site, or once for a whole
 network, implement the scoped interfaces instead. Each one receives the
 `SiteContext` or `NetworkContext` it runs in:
+
+![Diagram showing multisite lifecycle dispatch across NetworkActivateable on the main site and SiteRunner iterating SiteActivateable per site, plus SiteInitializable and SiteUninitializable for new or deleted sites](images/multisite-lifecycle.jpg)
 
 | Interface | Called |
 | --- | --- |
@@ -725,7 +729,8 @@ holds no state of its own. `architecture.pluginFactoryOnlyAtEdges` rejects
 that factory call inside the object graph, and `architecture.noServiceLocator`
 keeps the container out of feature subsystems.
 
-**Instead:** find the need behind it. Each one has its own answer:
+**Instead:** identify the actual need behind the locator. Each one has a
+direct, type-safe alternative:
 
 | You need | Use |
 | --- | --- |
@@ -735,6 +740,8 @@ keeps the container out of feature subsystems.
 | The same instance in several places | [`share()`](#i-need-a-singleton) |
 | Access from code WordPress calls statically, outside the object graph | [An edge bridge](#i-need-to-reach-the-plugin-from-a-static-wordpress-callback) |
 | Access from a theme or another plugin | [The plugin's hooks](#i-need-a-public-api-for-themes-or-other-plugins) |
+
+![Diagram of a clean SOLID core with composition root and replaceable default sockets separated from WordPress by input validation and auto-escaping view boundaries](images/solid-core-and-edges.jpg)
 
 **Proven by:** the sections linked above.
 
@@ -1100,6 +1107,8 @@ In the template, values read as properties are escaped already. A value read
 with `raw()` is the explicit exception: escape it yourself, with the `esc_*`
 function for where it is printed.
 
+![Two-stage view diagram showing template lookup from child theme to parent theme to plugin views, feeding into TemplateScope where properties and presenters auto-escape while raw requires esc functions](images/view-rendering-and-overrides.jpg)
+
 Inside a template, `$this` is a `TemplateScope`, not the view: it offers
 escaped properties, `isset()` and `empty()`, `raw()` and `render_partial()`,
 and nothing else. A context key can therefore use any name, `path` included,
@@ -1202,29 +1211,28 @@ covers results, failures and partials.
 inside the plugin, every error is an exception, and exceptions never reach the
 end user.
 
-**Instead:** throw a dedicated exception from `src/Exception/`, created through
-a named constructor that states the cause, and pass a caught exception on as
-the previous one. Where control goes back to WordPress, catch it: loud with
-debug mode on, degrade gracefully with it off.
+**Instead:** throw a dedicated exception from `src/Exception/`, constructed via
+a named static constructor that explains the cause, and forward any caught
+exception as the previous cause. Catch exceptions where control returns to
+WordPress: fail loudly in debug mode, degrade gracefully in production.
 
-The infrastructure applies this boundary across service registration, service
-hook callbacks, asset loading and view rendering:
+![Diagram showing an internal exception hitting ExceptionBoundary and splitting into loud failure when WP_DEBUG is on versus isolated graceful degradation keeping the page intact when WP_DEBUG is off](images/exception-boundary.jpg)
 
-- **Registration and assets** route through `ExceptionBoundary`
-  (`WordPressExceptionBoundary`), which rethrows the original `Throwable`
-  unchanged in debug mode and fires the prefixed
-  `mwpd.basic_scaffold.failure_contained` action (passing the `Throwable` and
-  a `FailureSite`) before degrading gracefully in production. A failing service
-  is isolated and skipped together with its dependents so unrelated services
-  keep running; activation, deactivation and uninstall propagate failures in
-  both modes on purpose.
-- **Service hook callbacks** route through `Hooks` (`GuardedHooks`), which
-  shares the same `ExceptionBoundary`: in debug mode the original `Throwable`
-  surfaces unchanged, and in production the diagnostic action fires with
-  `FailureSite::HOOK` while a failing filter returns its unmodified input and a
-  failing action returns nothing.
-- **Views** catch template and factory failures locally, throwing in debug mode
-  and returning `EmptyView` or `''` in production.
+The infrastructure enforces this boundary across four runtime sites:
+
+- **Registration and assets:** routed through `ExceptionBoundary`
+  (`WordPressExceptionBoundary`), which rethrows unchanged in debug mode and
+  fires the prefixed `mwpd.basic_scaffold.failure_contained` action (passing
+  the `Throwable` and `FailureSite`) before degrading in production. A failing
+  service and its dependents are skipped cleanly while unrelated services keep
+  running. Activation, deactivation, and uninstall intentionally propagate
+  failures in both modes.
+- **Service hook callbacks:** routed through `Hooks` (`GuardedHooks`) sharing
+  the same `ExceptionBoundary`. Debug mode rethrows the original `Throwable`;
+  production fires the diagnostic action with `FailureSite::HOOK`, returns the
+  unmodified input for filters, and returns nothing for actions.
+- **Views:** catch template and factory failures locally, throwing in debug
+  mode and returning `EmptyView` or `''` in production.
 
 ```php
 final class FailedToFindPost extends RuntimeException implements BasicScaffoldException {

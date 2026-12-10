@@ -1,14 +1,14 @@
 # Quick-reference index
 
-A compact lookup map for `mwpd/basic-scaffold`. Start here to locate the right
-capability interface, pattern, architecture rule or file without scanning the
-full catalogues.
+A lookup map for `mwpd/basic-scaffold`. Use this page to jump straight to the
+right capability interface, pattern, architecture rule, or source file without
+scanning the full catalogues.
 
-- [Design principles](design-principles.md) — architectural rationale and rulings.
-- [Patterns](patterns.md) — need-first recipes ("I need to …") that pass every check.
-- [Architecture rules](architecture-rules.md) — every mechanical check, its configuration and fix.
-- [GitHub process](process/github.md) — labels, readiness, triage and PR workflow.
-- [AGENTS.md](../AGENTS.md) — hard rules, verification commands and repository map.
+- [Design principles](design-principles.md): architectural rationale and maintainer rulings.
+- [Patterns](patterns.md): need-first recipes ("I need to ...") that pass every check.
+- [Architecture rules](architecture-rules.md): every automated check, its configuration, and its fix.
+- [GitHub process](process/github.md): labels, readiness, triage, and PR workflow.
+- [AGENTS.md](../AGENTS.md): hard rules, verification commands, and repository layout.
 
 ## Verification commands
 
@@ -42,7 +42,7 @@ into WordPress lifecycle points through small capability interfaces.
 
 ## Common needs to patterns and rules
 
-| When you need to … | Pattern | Enforcing rule(s) |
+| When you need to ... | Pattern | Enforcing rule(s) |
 | --- | --- | --- |
 | Add a new feature / subsystem | [I need to add a feature](patterns.md#i-need-to-add-a-feature) | `capabilitiesOnServices`, `servicesDeclared`, `compositionRootContracts` |
 | Create objects later or per use | [I need to create objects on demand](patterns.md#i-need-to-create-objects-on-demand) | `newOnlyWhereAllowed`, `noServiceLocator`, `dependencyDirection` |
@@ -63,7 +63,7 @@ into WordPress lifecycle points through small capability interfaces.
 ## Repository integrity rules
 
 These checks enforce the hard rules in [AGENTS.md](../AGENTS.md#hard-rules) and
-[principle 14](design-principles.md#14-the-code-teaches) across every change:
+[principle 14](design-principles.md#14-the-code-teaches) on every change:
 
 | Rule | What it protects | Catalogue section |
 | --- | --- | --- |
@@ -80,11 +80,11 @@ These checks enforce the hard rules in [AGENTS.md](../AGENTS.md#hard-rules) and
 
 ## Key files at a glance
 
-- Bootstrap and composition root: `basic-scaffold.php`, `src/BasicScaffoldPlugin.php`, `src/BasicScaffoldPluginFactory.php`, `src/BasicScaffoldUninstallHook.php`
-- Core orchestration: `src/Infrastructure/ServiceBasedPlugin.php`
-- Runtime exception boundary & guarded hooks: `src/Infrastructure/ExceptionBoundary.php`, `src/Infrastructure/Failure/WordPressExceptionBoundary.php`, `src/Infrastructure/Failure/FailureSite.php`, `src/Infrastructure/Hooks.php`, `src/Infrastructure/Hook/GuardedHooks.php`, `src/Infrastructure/Hook/GuardedCallback.php`
-- DI & container: `src/Infrastructure/Injector/SimpleInjector.php`, `src/Infrastructure/ServiceContainer/SimpleServiceContainer.php`
-- Views & presenters: `src/Infrastructure/View/SimpleView.php`, `src/Infrastructure/View/TemplatedViewFactory.php`, `src/Infrastructure/View/SimpleTemplateScope.php`
-- Assets: `src/Infrastructure/Asset/WordPressAssets.php`, `src/Infrastructure/Asset/Style.php`, `src/Infrastructure/Asset/Script.php`
-- Multisite lifecycle: `src/Infrastructure/Lifecycle/SynchronousSiteRunner.php`
-- Rule registry & settings: `tests/php/Architecture/RuleManifest.php`, `tests/php/Architecture/RepositoryLayout.php`, `phpstan.neon.dist`
+- **Bootstrap and composition root:** `basic-scaffold.php`, `src/BasicScaffoldPlugin.php`, `src/BasicScaffoldPluginFactory.php`, `src/BasicScaffoldUninstallHook.php`
+- **Core orchestration:** `src/Infrastructure/ServiceBasedPlugin.php`
+- **Runtime exception boundary and guarded hooks:** `src/Infrastructure/ExceptionBoundary.php`, `src/Infrastructure/Failure/WordPressExceptionBoundary.php`, `src/Infrastructure/Failure/FailureSite.php`, `src/Infrastructure/Hooks.php`, `src/Infrastructure/Hook/GuardedHooks.php`, `src/Infrastructure/Hook/GuardedCallback.php`
+- **DI and container:** `src/Infrastructure/Injector/SimpleInjector.php`, `src/Infrastructure/ServiceContainer/SimpleServiceContainer.php`
+- **Views and presenters:** `src/Infrastructure/View/SimpleView.php`, `src/Infrastructure/View/TemplatedViewFactory.php`, `src/Infrastructure/View/SimpleTemplateScope.php`
+- **Assets:** `src/Infrastructure/Asset/WordPressAssets.php`, `src/Infrastructure/Asset/Style.php`, `src/Infrastructure/Asset/Script.php`
+- **Multisite lifecycle:** `src/Infrastructure/Lifecycle/SynchronousSiteRunner.php`
+- **Rule registry and settings:** `tests/php/Architecture/RuleManifest.php`, `tests/php/Architecture/RepositoryLayout.php`, `phpstan.neon.dist`

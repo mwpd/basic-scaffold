@@ -1,139 +1,141 @@
 # Working through GitHub
 
-The issue tracker is where this repository's planned work lives: not a
-markdown file, not a TODO comment, not a session transcript. This page is the
-working agreement: what each label means, how an issue becomes ready, and what
-an agent does before and after writing code.
+All planned work in this repository lives in GitHub issues. Not in a local
+roadmap file, not in `TODO` comments, and not buried in session transcripts.
+This document defines the workflow agreement: what each label means, when an
+issue is ready to implement, and how contributors and agents work through the
+loop.
 
-The `github` skill (`.agents/skills/github/SKILL.md`) has the commands. The
-`triage-issues` and `work-issue` skills run the two halves of the loop.
+For exact CLI commands, use the `github` skill (`.agents/skills/github/SKILL.md`).
+The `triage-issues` and `work-issue` skills handle the two halves of the loop.
 
 ## Where a thing belongs
 
-| It is… | It lives in… |
+| Type of item | Where it lives |
 | --- | --- |
-| Planned work, of any size | A GitHub issue |
-| A theme that needs several issues | An epic issue, with native sub-issues |
-| Progress on work in flight | Comments on the issue, and the PR |
+| Planned work of any size | A GitHub issue |
+| A larger theme spanning multiple tasks | An epic issue with native sub-issues |
+| Progress on active work | Comments on the issue and the PR |
 | A security vulnerability | A private security advisory, never a public issue |
 
 ## Labels
 
-The full list with descriptions is `.github/labels.json`. Edit it there and
-sync with `php scripts/sync-labels.php` (dry run) or `--apply`. Never create a
-label by hand.
+`.github/labels.json` is the source of truth. Edit labels there and sync them
+with `php scripts/sync-labels.php` (dry run) or `--apply`. Do not create labels
+by hand in the GitHub UI, or the next sync will drift out of step.
 
-- **`type:`**: `feat` `fix` `refactor` `test` `docs` `chore` `spike`.
-  **Exactly one per issue.**
-- **`area:`**: where it lands. `bootstrap`, `infrastructure`, `sample`,
-  `tests`, `tooling`, `ci`, `docs`. One or more.
-- **`priority:`**: `p0` drop everything, `p1` next up, `p2` wanted but
-  unscheduled, `p3` someday. **No priority label means unsorted**, which is
-  an honest state.
-- **`needs:`**: what blocks it when the blocker is not another issue:
-  `decision`, `design`, `repro`, `human`, `use-case`.
-- **Meta**: `epic`, `agent-ready`, `blocked`, `breaking`, `security`, plus
-  GitHub's triage set (`good first issue`, `help wanted`, `question`,
-  `duplicate`, `wontfix`).
+- **`type:`** (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `spike`):
+  exactly one per issue.
+- **`area:`** (`bootstrap`, `infrastructure`, `sample`, `tests`, `tooling`,
+  `ci`, `docs`): one or more, matching where the work lands.
+- **`priority:`** (`p0` drop everything, `p1` next up, `p2` wanted but
+  unscheduled, `p3` someday): omit this label until the issue is actually
+  triaged. Unsorted is honest; a guessed `p2` is noise.
+- **`needs:`** (`decision`, `design`, `repro`, `human`, `use-case`): signals a
+  blocker that is not another issue.
+- **Meta:** `epic`, `agent-ready`, `blocked`, `breaking`, `security`, plus
+  GitHub's standard triage labels (`good first issue`, `help wanted`,
+  `question`, `duplicate`, `wontfix`).
 
-Labels that carry weight beyond their description:
+### Labels with operational rules
 
-- **`agent-ready`** means a coding agent can take the issue unattended: context
-  with real file paths, an explicit out-of-scope section, and acceptance
-  criteria someone else could check. Never on an epic. Never alongside a
-  `needs:` label.
-- **`breaking`** means the change alters something generated plugins rely on:
-  an interface or base class in `src/Infrastructure/`, a hook or service
-  identifier convention, or the bootstrap contract. It needs a maintainer
-  ruling on the issue before code is written.
-  A PR that changes `tests/php/Architecture/infrastructure-api.txt` needs
-  `breaking` unless the snapshot diff only adds API.
-- **`needs: design`** means the issue waits on **visual** design: a user
-  interface, the project website, graphics. That work happens outside the
-  coding-agent workflow, so the issue is not pickable until the design is in.
-  It never stands for software design.
-- **Unsettled software design** (an API, an interface, how the infrastructure
-  orchestrates something) is not a blocker label. It is work: the issue stays
-  `agent-ready`, and its next deliverable is a **design proposal** posted on
-  the issue, with the options, their trade-offs, how each fits the
-  [design principles](../design-principles.md) and a recommendation. Once the
-  proposal is posted, the issue gets `needs: decision` until the maintainer
-  rules; then the ruling is folded into the body and the issue is
-  `agent-ready` again, for implementation.
-- **`needs: human`** means the next action can only be performed by a human,
-  such as granting access or a verification reserved for the maintainer. Put the
-  exact action and what evidence completes it in the issue body, and remove
-  `agent-ready` in the same edit.
-- **`blocked`** means the issue waits on another one. Name it on its own
-  unindented line in the body, `Blocked by #42`, and remove the label by hand
-  when the blocker closes.
+- **`agent-ready`:** a coding agent can implement the issue unattended from the
+  body alone. It requires real file and symbol paths, an explicit out-of-scope
+  section, and verifiable acceptance criteria. Never apply it to an epic or
+  alongside any `needs:` label.
+- **`breaking`:** the change alters something generated plugins depend on (an
+  interface or base class in `src/Infrastructure/`, a hook or service ID
+  convention, or the bootstrap contract). Requires a maintainer ruling before
+  writing code. Any PR that changes `tests/php/Architecture/infrastructure-api.txt`
+  needs `breaking` unless the diff is purely additive.
+- **`needs: design`:** reserved strictly for **visual** design (UI, graphics,
+  website), which happens outside the coding-agent loop. Never use it for
+  software design.
+- **Unsettled software design:** open questions about an API, interface, or
+  orchestration are not blockers. Keep `agent-ready` on the issue and state that
+  the next deliverable is a **design proposal** comment covering options,
+  trade-offs, alignment with the [design principles](../design-principles.md),
+  and a recommendation. Once posted, swap `agent-ready` for `needs: decision`
+  until the maintainer rules, then fold the ruling into the issue body and
+  restore `agent-ready`.
+- **`needs: human`:** the next step can only be completed by a human (such as
+  granting access or running a maintainer-only verification). Document the
+  exact action and completion evidence in the body, and remove `agent-ready` in
+  the same edit.
+- **`blocked`:** waiting on another issue. Put `Blocked by #42` on its own
+  unindented line in the body, and remove `blocked` manually once the blocker
+  closes.
 
 ## Workflow state
 
-There is no project board and no status labels. State is read from facts
-GitHub already records:
+There is no project board and no redundant status labels. State comes directly
+from facts GitHub already tracks:
 
-| State | How you can tell |
+![Horizontal issue workflow pipeline showing Unsorted, Pickable with agent-ready and priority labels, In progress, In review, and Done, with a dashed pause loop for needs and blocked labels](../images/issue-lifecycle.jpg)
+
+| State | How to read it |
 | --- | --- |
 | Unsorted | Open, no `priority:` label |
-| Not ready | Open, any `needs:` label, or no `agent-ready` |
+| Not ready | Open, any `needs:` label, or missing `agent-ready` |
 | **Pickable** | Open, `agent-ready`, one `priority:`, unassigned, no `blocked`, no `needs:`, not an epic, no open PR referencing it |
 | In progress | Assigned, usually with a claim comment naming the branch |
-| In review | An open PR says `Closes #N` |
+| In review | An open PR references it with `Closes #N` |
 | Done | Closed |
 
-An agent picking work takes the pickable issue with the highest priority, then
-the oldest.
+When picking work, take the highest-priority pickable issue first, breaking ties
+by oldest creation date.
 
 ## The lifecycle
 
-1. **File.** Use a template. An issue with no acceptance criteria is not ready,
-   whatever else it has.
-2. **Triage.** One `type:`, at least one `area:`, a priority, and the honest
-   `needs:` labels. Add `agent-ready` only when a stranger could implement it
-   from the body alone.
-3. **Claim.** Assign yourself and comment the branch name:
-   `<type>/<issue-number>-<slug>`, e.g. `fix/2-loop-service-header`.
-4. **Review.** Open the PR with `Closes #N` when merging meets every acceptance
-   criterion; otherwise `Refs #N` and name the gap under "Anything left open".
-   CI must be green on the current head.
-5. **Done.** The merge closes the issue. An epic closes when its last sub-issue
-   does *and* its definition of done is met.
+1. **File:** use an issue template. Without acceptance criteria, an issue is a
+   note, not ready work.
+2. **Triage:** apply one `type:`, at least one `area:`, an honest `priority:`,
+   and any `needs:` labels. Add `agent-ready` only when someone unfamiliar with
+   the thread could implement the task from the body alone.
+3. **Claim:** assign yourself and comment with the branch name using
+   `<type>/<issue-number>-<slug>` (for example, `fix/2-loop-service-header`).
+4. **Review:** open the PR with `Closes #N` only when merging satisfies every
+   acceptance criterion. Otherwise use `Refs #N` and state what remains under
+   "Anything left open". CI must be green on the current head before merge.
+5. **Done:** merging closes the issue. An epic closes once its last sub-issue
+   closes *and* its definition of done is satisfied.
 
-An issue that turns out to be wrong gets closed with a comment saying why.
-`wontfix` is a legitimate outcome.
+If an issue turns out to be wrong or unnecessary, close it with a brief
+explanation. `wontfix` is a healthy outcome.
 
-Between those steps the issue stays true: its body is the current
-specification, and its comments are the history. Fold corrections into the body
-with a dated note rather than leaving a reader to reconcile the thread.
+Keep the issue body current as facts change: the body is the live specification,
+while comments are the audit trail. Fold corrections into the body with a dated
+note instead of forcing the next reader to reconstruct the thread.
 
-## What an agent does before writing code
+## Before writing code
 
-1. **Read the issue, its epic, and every link in both.**
-2. **Check it against the [design principles](../design-principles.md).** A
-   task that contradicts one was filed wrong: say so on the issue and add
-   `needs: decision` rather than implementing it.
-3. **Confirm the context is still true.** Issue bodies cite files and symbols
-   (`ClassName::method()` in `src/...`). Code moves. Verify before building on
-   a citation, and correct the issue if it has drifted.
-4. **Work the acceptance criteria, not the title.** A fix's test is shown
-   failing before the change.
-5. **Stay inside the scope.** Something genuinely necessary that the issue did
-   not anticipate gets a comment, and its own issue if it is more than a line.
-6. **Comment what changed about the plan**, not what you did. The diff says
-   what you did.
+1. **Read the full context:** the issue, its parent epic, and every linked
+   reference.
+2. **Check the [design principles](../design-principles.md):** if a task
+   contradicts a principle, do not implement it. Point out the conflict on the
+   issue and add `needs: decision`.
+3. **Verify every citation:** code moves. Confirm that every cited file path
+   and symbol (`ClassName::method()` in `src/...`) still matches reality, and
+   fix drifted citations in the issue body before building on them.
+4. **Implement the acceptance criteria, not the title:** for bug fixes, prove
+   the test fails before the fix and passes after.
+5. **Hold the scope line:** if you uncover a real problem outside the issue's
+   scope, file a separate issue rather than silently refactoring it in the same
+   PR.
+6. **Comment on plan changes, not play-by-play diffs:** the diff already shows
+   what changed; comments explain why the plan shifted.
 
 ## Pull requests from forks
 
-A contributor without write access opens the PR from a fork, and it stays the
-PR of record. CI runs on fork PRs with read-only permissions. GitHub may hold
-a first-time contributor's run until a maintainer approves it, and a held run
-is not a passing check.
+Contributors without write access open PRs from forks, and those PRs remain the
+PR of record. CI runs on fork PRs with read-only permissions. GitHub may hold a
+first-time contributor's workflow run until a maintainer approves it; a held run
+does not count as green CI.
 
 ## In plugins generated from this scaffold
 
-A repository generated from this template inherits `.github/`, `AGENTS.md` and
-the skills. The process carries over unchanged, and the skills target whichever
-repository they run in. But `.github/labels.json`
-describes *this* scaffold's areas. Rename the `area:` labels to fit the new
-plugin, then run `php scripts/sync-labels.php --apply` in the new repository.
+Repositories generated from this template inherit `.github/`, `AGENTS.md`, and
+the skills. The workflow carries over unchanged, and the skills detect whichever
+repository they run in. Only `.github/labels.json` is specific to this
+scaffold's areas: rename the `area:` labels to match your plugin's subsystems,
+then run `php scripts/sync-labels.php --apply`.

@@ -1,623 +1,561 @@
 # Design principles
 
-These are the goals every technical decision in this scaffold is measured
-against. When a change has more than one reasonable shape, pick the one that
-fits them. When a change would contradict one, it needs a maintainer ruling on
-its issue (`needs: decision`) before any code is written.
+Every technical decision in this scaffold is measured against these principles.
+When two implementations both work, pick the one that fits here. When a change
+contradicts a principle, stop and get a maintainer ruling on the issue
+(`needs: decision`) before writing code.
 
-Plugins generated from this scaffold inherit the same principles. They are the
-reason the infrastructure looks the way it does.
+Plugins generated from this scaffold inherit the same rules. They explain why
+the infrastructure has the shape it does, and why certain WordPress habits are
+explicitly rejected.
 
 ## The core idea: complexity that grows linearly
 
-Code that hooks into WordPress has to act at different points in time, under
-different conditions, across several subsystems. Written the usual way, every
-new piece of logic has to account for every existing one: nested conditionals
-spread through the codebase, and each addition multiplies the combinations that
-can go wrong. Complexity grows exponentially.
+WordPress plugins hook into many points in time, under many conditions, across
+separate subsystems. In a typical plugin, hooks and `is_admin()` or
+`is_singular()` checks accumulate in shared setup files. Every new feature has
+to account for everything already there, so each addition multiplies the states
+that can conflict. Complexity grows exponentially.
 
-This scaffold exists to linearize that complexity. Every concern is split off
-into its own **service** (or a subsystem of services). Each service decides,
-in isolation, where and when it acts within the WordPress lifecycle. The
-plugin's infrastructure then works out when to trigger what across all of
-them. Adding logic means adding one more service that manages its own
-lifecycle, not threading one more condition through all the others.
+This scaffold keeps complexity **linear**. Every concern lives in its own
+**service** (or subsystem of services). Each service declares, in isolation,
+when and where it acts in the WordPress lifecycle. The infrastructure resolves
+those declarations and wires the hooks automatically. Adding a feature means
+adding one self-contained service, not threading another conditional through
+unrelated code.
+
+![Comparison between a tangled traditional WordPress plugin and the MWPD linear service architecture](images/linear-complexity.jpg)
 
 ### What "the WordPress lifecycle" means here
 
-The lifecycle is everything WordPress does between receiving a request and
-shutting down, and every point where the plugin API lets code run along the
-way:
+The lifecycle covers everything WordPress executes from request start to
+shutdown, plus out-of-band plugin events:
 
-- **Boot**: WordPress loads its configuration, must-use plugins, then
-  network-activated and site-activated plugins (`plugins_loaded`), then the
-  theme (`after_setup_theme`), and finishes setting up (`init`, `wp_loaded`).
-- **Routing and output**: depending on the request type (front end, admin,
-  AJAX, REST, cron or WP-CLI), WordPress parses the request and runs the query
-  (`wp`), then renders the response through its template and output hooks
-  (`template_redirect`, `wp_head`, `the_content`, `admin_notices`, …).
-- **Shutdown**: the `shutdown` action, then PHP ends the request.
-- **Plugin lifecycle events**, which happen outside the normal request flow:
-  activation and deactivation (including network activation on multisite),
-  uninstall, and upgrades.
+- **Boot:** WordPress loads configuration, must-use plugins, network-activated
+  and site-activated plugins (`plugins_loaded`), the active theme
+  (`after_setup_theme`), and core initialization (`init`, `wp_loaded`).
+- **Routing and output:** depending on the request type (front end, admin,
+  AJAX, REST, cron, or WP-CLI), WordPress parses the request and runs the main
+  query (`wp`), then produces output through template and rendering hooks
+  (`template_redirect`, `wp_head`, `the_content`, `admin_notices`).
+- **Shutdown:** WordPress fires `shutdown`, then PHP terminates the request.
+- **Plugin lifecycle events:** activation, deactivation (single-site or
+  network-wide), site creation and deletion on multisite, uninstall, and
+  upgrades.
 
-The same plugin code runs in all of these contexts. Many WordPress conditions
-are only meaningful after a certain point: `is_singular()`, for example, only
-answers once the query has run. A hook that has already fired does not fire
-again. These two facts are what make lifecycle logic hard to get right.
+The same plugin code loads in every one of those contexts. Two WordPress rules
+make lifecycle code easy to get wrong:
 
-For the full picture, see the Plugin Handbook on
+1. Many conditionals only become meaningful after a specific hook runs
+   (`is_singular()`, for example, has no valid answer before `wp`).
+2. A hook that has already fired will not fire again.
+
+For full core reference, see the Plugin Handbook on
 [hooks](https://developer.wordpress.org/plugins/hooks/),
-[activation and deactivation](https://developer.wordpress.org/plugins/plugin-basics/activation-deactivation-hooks/)
-and [uninstall](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/),
-and the [action reference](https://developer.wordpress.org/apis/hooks/action-reference/)
-for the order of actions in a typical request.
+[activation and deactivation](https://developer.wordpress.org/plugins/plugin-basics/activation-deactivation-hooks/),
+[uninstall](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/),
+and the [action reference](https://developer.wordpress.org/apis/hooks/action-reference/).
 
 ### How services map to it
 
-Each lifecycle question a service has to answer is a small interface in
-`src/Infrastructure/`. A service implements only the ones it needs:
+Each lifecycle question is a small capability interface in `src/Infrastructure/`.
+A service implements only the ones it needs:
 
 | Lifecycle question | Interface | How the plugin uses it |
 | --- | --- | --- |
-| Is it needed in this request at all? | `Conditional::is_needed()` | Checked before the service is built; if `false`, it never exists. A query-dependent condition also needs `Delayed` to wait for `wp` or later. |
-| When does it hook in? | `Delayed::get_registration_action()`, `Delayed::get_registration_priority()` | Registration waits for that action, at that priority, or runs at once if it has already fired. Dependencies that are only ready later take precedence over the priority. |
-| Which services must exist first? | `HasDependencies::get_dependencies()` | Registration waits until those services are registered, and fails with `FailedToResolveDependencies` when they never can be. |
-| What does it hook into? | `Registerable::register()` | Called once the service is built, to add its actions and filters. |
-| What happens on activation or deactivation? | `Activateable`, `Deactivateable` | Called once, in the site the plugin is activated or deactivated in, unless the service implements a scoped interface of the same event. |
-| What happens in each site, or once for the network, on activation or deactivation? | `SiteActivateable`, `NetworkActivateable`, `SiteDeactivateable`, `NetworkDeactivateable` | Called with a `SiteContext` in every site the event reaches, switched to, or with a `NetworkContext` once for the network. Any of them replaces the parameterless call of that event. |
-| What happens when a site is created or deleted? | `SiteInitializable`, `SiteUninitializable` | Called in a new site of a network where the plugin is network-active, and in a site about to be deleted, in requests where the plugin is loaded. |
-| What happens when the plugin is uninstalled? | `SiteUninstallable`, `NetworkUninstallable` | Called through the uninstall bridge in every site, then once for each network on multisite, or in the one site of a single-site installation. |
-| Which scripts and styles does it need? | `HasAssets::get_assets()` | Asked at each enqueue action (front end, admin, block editor, login) once the service is registered, and asked at once for the actions that have already run. The plugin loads what it returns through `Assets`, served from the main file's directory with its `Version` header. [Pattern](patterns.md#i-need-to-load-a-script-or-style) |
-| Does it show how the services were registered? | `ObservesRegistration::observes_registration()` | Asked by class before any service is scheduled. If one says yes, the plugin records every registration decision of the request and hands the history to constructors asking for a `RegistrationReport`; otherwise it records nothing. The optional Query Monitor panel is the built-in observer. [Pattern](patterns.md#i-need-to-see-why-a-service-did-not-run) |
+| Is it needed in this request at all? | `Conditional::is_needed()` | Asked before the service is built; if `false`, the service is never instantiated. Query-dependent conditions must also implement `Delayed` to wait for `wp` or later. |
+| When does it hook in? | `Delayed::get_registration_action()`, `Delayed::get_registration_priority()` | Defers registration until that action and priority, or runs immediately if the action already fired. Dependencies that arrive later take precedence over priority. |
+| Which services must exist first? | `HasDependencies::get_dependencies()` | Waits until declared dependencies register, or fails with `FailedToResolveDependencies` if they cannot be satisfied. |
+| What does it hook into? | `Registerable::register()` | Called once after construction to register actions and filters through `Hooks`. |
+| What happens on single-site activation or deactivation? | `Activateable`, `Deactivateable` | Called once in the current site, unless the service implements a scoped interface for the same event. |
+| What happens per site or per network on activation or deactivation? | `SiteActivateable`, `NetworkActivateable`, `SiteDeactivateable`, `NetworkDeactivateable` | Called with `SiteContext` in every affected site (switched to) or `NetworkContext` once for the network. Implementing any scoped interface replaces the parameterless call for that event. |
+| What happens when a multisite blog is created or deleted? | `SiteInitializable`, `SiteUninitializable` | Called in a new site where the plugin is network-active, and in a site about to be deleted, whenever the plugin is loaded in that request. |
+| What happens when the plugin is deleted? | `SiteUninstallable`, `NetworkUninstallable` | Dispatched via the static uninstall bridge in every site, then once per network on multisite (or in the single site on single-site installs). |
+| Which scripts and styles does it need? | `HasAssets::get_assets()` | Queried at each enqueue action (front end, admin, block editor, login) once registered, and immediately for actions that already fired. Served via `Assets` using the main file's directory and plugin version. [Pattern](patterns.md#i-need-to-load-a-script-or-style) |
+| Does it observe registration decisions? | `ObservesRegistration::observes_registration()` | Checked statically before scheduling any service. When an observer opts in, the plugin records every decision and injects a read-only `RegistrationReport`; otherwise it records nothing. The optional Query Monitor panel uses this. [Pattern](patterns.md#i-need-to-see-why-a-service-did-not-run) |
 
-The plugin itself only hooks into `plugins_loaded` in `ServiceBasedPlugin::register()`
-(`src/Infrastructure/ServiceBasedPlugin.php`) and the activation and
-deactivation hooks (`basic-scaffold.php`). On multisite, registration
-also hooks into the creation and deletion of sites when a service needs it,
-and into the four enqueue actions when a service has assets,
-and activation stores the uninstall callback
-(`BasicScaffoldUninstallHook::uninstall()` in `src/BasicScaffoldUninstallHook.php`), which WordPress calls when the
-plugin is deleted. Everything else is decided per service.
-`SampleLoopService` shows the result: it declares that it runs at
-`wp` and only on singular views
-(`SampleLoopService::is_needed()` and `SampleLoopService::get_registration_action()` in `src/SampleSubsystem/SampleLoopService.php`), and no other code has to
-know.
+`ServiceBasedPlugin::register()` (`src/Infrastructure/ServiceBasedPlugin.php`)
+hooks only `plugins_loaded` during boot, while `basic-scaffold.php` wires
+activation and deactivation. On multisite, registration hooks site creation and
+deletion only when a service implements them, hooks enqueue actions only when a
+service has assets, and activation stores the static uninstall callback
+(`BasicScaffoldUninstallHook::uninstall()` in `src/BasicScaffoldUninstallHook.php`).
+Everything else is owned by individual services. `SampleLoopService` shows the
+result: it waits for `wp` and runs only on singular views
+(`SampleLoopService::is_needed()` and
+`SampleLoopService::get_registration_action()` in
+`src/SampleSubsystem/SampleLoopService.php`), without any other class knowing
+it exists.
 
-The questions are static methods on purpose: the plugin can **decide before it
-builds**. A service that is not needed in a request is never instantiated, so
-each request only pays for the services it actually uses.
+![Request timeline showing an unneeded admin service skipped before instantiation while a delayed frontend service waits for the wp hook](images/decide-before-you-build.jpg)
 
-When a service needs a lifecycle point that no interface covers yet, such as
-an upgrade between two versions of the plugin, the answer is a new capability
-interface in the infrastructure. It is never a conditional inside the service.
-That is how the site- and network-scoped interfaces came about: a service does
-not branch on whether an activation is network-wide, it implements the
-interface for where its work happens.
+Lifecycle questions are static methods by design so the plugin can **decide
+before it builds**. Unneeded services are never instantiated, keeping every
+request lean.
+
+When a feature needs a lifecycle point no interface models yet (such as version
+upgrades), add a new capability interface to `src/Infrastructure/`. Do not hide
+lifecycle branching inside a service. That is why the site- and network-scoped
+interfaces exist: services declare where their work belongs instead of checking
+`$network_wide`.
+
+![Diagram showing multisite lifecycle dispatch across NetworkActivateable on the main site and SiteRunner iterating SiteActivateable per site, plus SiteInitializable and SiteUninitializable for new or deleted sites](images/multisite-lifecycle.jpg)
 
 ## 1. Runs on PHP and WordPress alone
 
-A plugin built on this scaffold needs nothing on the production server except
-PHP and WordPress. There is no `composer install`, no vendor build and no
-asset pipeline before it runs: copy the plugin directory and activate it.
+A WordPress plugin should not require a build pipeline just to run on a server.
+A plugin built from this scaffold needs PHP and WordPress alone: copy the
+directory and activate it, with no production `composer install` and no asset
+build step.
 
-Composer is a **development tool**, not a runtime dependency. The scaffold
-uses and supports it for tests, static analysis and coding standards, and loads
-its autoloader when one is present. When it is absent, the bundled
-`Infrastructure\Autoloader` takes over (`basic-scaffold.php`).
+Composer is strictly a development tool for tests, static analysis, and coding
+standards. `basic-scaffold.php` loads `vendor/autoload.php` when present and
+falls back to the bundled `Infrastructure\Autoloader` when it is absent.
 
 In practice:
 
-- `composer.json` has no runtime `require` entries beyond PHP itself. Anything
-  in `require-dev` must never be needed at runtime.
-- Both autoloading paths must keep working. A change to class loading is
-  proven with and without `vendor/`.
-- A generated plugin may still choose to add runtime Composer packages. It
-  then takes on a build step for itself, as the comment in `basic-scaffold.php`
-  notes. The scaffold itself never makes that choice for it.
+- **Zero runtime `require` packages:** `composer.json` requires only `php`.
+  Nothing in `require-dev` may be referenced at runtime.
+- **Both autoloaders stay verified:** class loading must work both with and
+  without `vendor/`.
+- **Generated plugins make their own call:** a downstream plugin may add
+  runtime Composer packages and accept a build step for itself, as noted in
+  `basic-scaffold.php`, but the scaffold never forces that cost upfront.
 
 ## 2. Self-contained infrastructure, replaceable by design
 
-The scaffold brings every piece of infrastructure it needs to work: dependency
-injection, a service container, view rendering and autoloading. It does not pull
-in third-party packages for these common needs. Each one is a deliberately
-simple implementation behind an interface, so a stronger third-party
-implementation can replace it when a real need appears.
+The scaffold ships minimal, self-contained implementations for its core
+infrastructure: dependency injection, service container, view rendering, hooks,
+assets, and autoloading. It avoids pulling in third-party runtime packages for
+foundational concerns.
 
-In the code:
+Every piece sits behind an interface so you can swap in a heavier third-party
+implementation only when a concrete need justifies it:
 
-- `Injector` is implemented by `SimpleInjector`
-  (`src/Infrastructure/Injector/SimpleInjector.php`), and `ServiceContainer`
-  by `SimpleServiceContainer`
+- **`Injector` and `ServiceContainer`:** implemented by `SimpleInjector`
+  (`src/Infrastructure/Injector/SimpleInjector.php`) and `SimpleServiceContainer`
   (`src/Infrastructure/ServiceContainer/SimpleServiceContainer.php`).
-- `ServiceBasedPlugin` accepts both through `ServiceBasedPlugin::__construct()`
-  and only falls back to the simple versions when none is passed
-  (`src/Infrastructure/ServiceBasedPlugin.php`). Swapping in an adapter
-  for a full-featured container changes one constructor call, not the plugin.
-- `ViewFactory` is bound to `TemplatedViewFactory` in `BasicScaffoldPlugin::get_bindings()`
-  (`src/BasicScaffoldPlugin.php`) and can be rebound the same way.
+  `ServiceBasedPlugin::__construct()` (`src/Infrastructure/ServiceBasedPlugin.php`)
+  accepts any implementation and falls back to the built-in defaults. Swapping
+  containers changes one constructor call, not the plugin.
+- **`ViewFactory`:** bound to `TemplatedViewFactory` in
+  `BasicScaffoldPlugin::get_bindings()` (`src/BasicScaffoldPlugin.php`) and
+  rebound the same way.
 
-When improving infrastructure, keep the simple implementation simple. Add
-capability only when the scaffold's own use needs it, and keep the interface
-the stable part.
+Keep built-in implementations focused and minimal. Add features only when the
+scaffold itself requires them, and treat the interfaces as the stable contract.
 
 ## 3. Defaults out of the box (poka-yoke)
 
-The scaffold lets you write the cleanest possible code, but does not force you
-to wire everything up before anything works. Where a collaborator has an
-obvious default, the default ships built in. Choosing the default needs no
-configuration at all, and replacing it is just a matter of passing your own.
+Clean architecture fails in practice when it requires pages of boilerplate before
+anything works. Where a collaborator has an obvious default, that default ships
+built in. Using it requires zero configuration; replacing it means passing your
+own implementation.
 
-The pattern is an optional constructor parameter typed to the interface, with
-the built-in implementation as the fallback:
+The pattern is a nullable interface constructor parameter with the built-in
+implementation as the fallback:
 
-- `ServiceBasedPlugin::__construct()` accepts any `Injector` and `ServiceContainer`,
-  and falls back to `SimpleInjector` and `SimpleServiceContainer`
-  (`src/Infrastructure/ServiceBasedPlugin.php`). The code calls this a
-  poka-yoke: a design that makes the easy path also the correct one. The
-  `SiteRunner` that visits the sites of a network and the `InjectorFactory`
-  behind the scoped lifecycle graphs work the same way, with
-  `SynchronousSiteRunner` and `SimpleInjectorFactory` as their defaults. Only
-  a custom injector also needs its own factory, because the default factory
-  cannot know how to create it.
-- `SimpleView::__construct()` accepts any `DebugMode` and falls back to `WordPressDebugMode`
-  (`src/Infrastructure/View/SimpleView.php`), and so do the view factories,
-  which hand theirs on to the views they create.
+- **`ServiceBasedPlugin::__construct()`** (`src/Infrastructure/ServiceBasedPlugin.php`):
+  accepts optional `Injector`, `ServiceContainer`, `SiteRunner`, and
+  `InjectorFactory` instances, falling back to `SimpleInjector`,
+  `SimpleServiceContainer`, `SynchronousSiteRunner`, and
+  `SimpleInjectorFactory`. (Passing a custom injector also requires a matching
+  `InjectorFactory` for scoped lifecycle graphs.)
+- **`SimpleView::__construct()`** (`src/Infrastructure/View/SimpleView.php`):
+  accepts an optional `DebugMode` and falls back to `WordPressDebugMode`, as do
+  the view factories that construct views.
 
-The fallback is the only place the default is named. Callers never have to
-repeat it, and swapping it never requires touching the class. `SimpleInjector`
-honors the same contract: an unconfigured optional interface or abstract-class
-parameter uses its declared default (typically `null`) so the constructor's
-built-in fallback runs both for direct construction and through the injector,
-while an explicit binding, delegation, shared entry, or argument override takes
-precedence and propagates any failure in configured construction.
+The fallback is the only place the default class is named. `SimpleInjector`
+honors this contract too: an unconfigured optional interface or abstract-class
+parameter falls back to its declared default (typically `null`) so the built-in
+fallback runs both for direct construction and through the injector, while an
+explicit binding, delegation, shared entry, or argument override takes
+precedence and propagates construction errors.
 
-A collaborator only has a default when there is an obvious one. Where the
-plugin root is has none the infrastructure could know: it is computed once
-in `BasicScaffoldPlugin::get_delegations()` (`src/BasicScaffoldPlugin.php`),
-next to `BasicScaffoldPlugin::VIEW_OVERRIDE_DIRECTORY`, and handed to
-the view factories as a `ViewConfiguration`. A `SimpleView` or a view factory
-built by hand, outside the composition root, is passed one explicitly;
-without it, resolving a plugin-relative view or the default locations fails
-with `InvalidViewConfiguration` rather than guessing. A `TemplatedView` built
-with explicit locations needs none.
+Do not invent defaults when none can be guessed safely. The plugin root
+directory is computed once in `BasicScaffoldPlugin::get_delegations()`
+(`src/BasicScaffoldPlugin.php`) alongside `BasicScaffoldPlugin::VIEW_OVERRIDE_DIRECTORY`
+and passed to view factories as a `ViewConfiguration`. Building a `SimpleView`
+or factory outside the composition root without a `ViewConfiguration` throws
+`InvalidViewConfiguration` rather than guessing paths. A `TemplatedView` given
+explicit locations needs none.
 
-Not every implementation is a replacement point. `TemplatedView` layers
-WordPress core's theme-override behaviour (child theme, then parent theme,
-then plugin) on top of `SimpleView`, with the theme overrides scoped to the
-plugin's own override directory (principle 13). That behaviour is fixed on the WordPress
-side, so `TemplatedView` is meant to be used or not used, not replaced or
-reconfigured. Changes to rendering itself belong in `SimpleView`, and
-`TemplatedView` picks them up.
+Not every class is a swap point. `TemplatedView` implements WordPress's theme
+override cascade (child theme, parent theme, then plugin) scoped to the
+plugin's override directory (principle 13). Use it or skip it; changes to
+rendering behavior belong in `SimpleView`, which `TemplatedView` inherits.
 
 ## 4. SOLID at the top, WordPress at the edges
 
-The scaffold aims for the best compromise between well-structured
-object-oriented code and code that works without friction in WordPress. It is a
-WordPress project, not a Symfony project in WordPress clothing. That compromise
-has a clear line in it.
+This is a WordPress plugin architecture, not Symfony wearing a WordPress coat.
+It draws a clear boundary between high-level design and edge implementation.
 
-**The high-level design follows SOLID strictly.** This covers the
-infrastructure, the composition root, service boundaries and every interface
-another part of the plugin depends on:
+![Diagram of a clean SOLID core with composition root and replaceable default sockets separated from WordPress by input validation and auto-escaping view boundaries](images/solid-core-and-edges.jpg)
 
-- **Single responsibility:** each service does one thing. The plugin class only
-  wires services together; it does not implement features.
-- **Open/closed:** features are added as new services and bindings in the
-  composition root, not by editing existing services.
-- **Liskov substitution:** any implementation of an interface (`Injector`,
-  `ServiceContainer`, `ViewFactory`, `DebugMode`) can stand in for another
-  without its callers noticing.
-- **Interface segregation:** small capability interfaces (`Registerable`,
-  `Conditional`, `Delayed`, `HasDependencies`, `Activateable`,
-  `Deactivateable`) that a service implements only when it needs them.
-- **Dependency inversion:** high-level code depends on interfaces, and the
-  injector supplies the implementations. `SampleBackendService` receives a
-  `ViewFactory` through `SampleBackendService::__construct()`
-  (`src/SampleSubsystem/SampleBackendService.php`) and never creates one.
+**High-level design follows SOLID strictly.** That covers `src/Infrastructure/`,
+the composition root, service boundaries, and every shared interface:
 
-**Implementation details may take shortcuts.** Inside a class, behind its
-interface, it is fine to call WordPress functions, use the plugin API and read
-WordPress state directly. `WordPressDebugMode::is_debug_mode()` reads `WP_DEBUG` directly
-(`src/Infrastructure/Service/WordPressDebugMode.php`) behind the
-`DebugMode` interface the rest of the code depends on. Hooks are the
-integration mechanism: use actions and filters rather than building a parallel
-event system over them.
+- **Single responsibility:** each service owns one concern. The plugin class
+  wires services together and implements no features itself.
+- **Open/closed:** new behavior arrives as new services and bindings in the
+  composition root rather than edits to existing services.
+- **Liskov substitution:** any implementation of `Injector`, `ServiceContainer`,
+  `ViewFactory`, or `DebugMode` can replace another without callers noticing.
+- **Interface segregation:** services opt into small capability interfaces
+  (`Registerable`, `Conditional`, `Delayed`, `HasDependencies`, `Activateable`,
+  `Deactivateable`) instead of implementing one bloated base contract.
+- **Dependency inversion:** high-level code depends on interfaces supplied by
+  the injector. `SampleBackendService::__construct()`
+  (`src/SampleSubsystem/SampleBackendService.php`) receives a `ViewFactory` and
+  never instantiates one.
 
-Rule of thumb: introduce an abstraction where something higher up needs to be
-decoupled from WordPress, for testability or because a second implementation
-is plausible. Otherwise, call WordPress.
+**Implementation details may talk to WordPress directly.** Behind an interface,
+calling core functions and reading WordPress state is fine.
+`WordPressDebugMode::is_debug_mode()`
+(`src/Infrastructure/Service/WordPressDebugMode.php`) reads `WP_DEBUG` directly
+behind `DebugMode`. Use WordPress actions and filters directly instead of
+inventing a parallel event bus on top of them.
+
+Rule of thumb: introduce an interface when higher-level code needs decoupling
+for unit testing or a second implementation is realistic. Otherwise, call
+WordPress.
 
 ## 5. One composition root builds the object graph
 
-The plugin's objects are assembled as one tree from a single composition
-root. `BasicScaffoldPlugin` (`src/BasicScaffoldPlugin.php`) declares the
-services, bindings, arguments, shared instances and delegations, and
-`ServiceBasedPlugin` turns that configuration into running services through
-the injector. Every object that takes part in the application flow is obtained
-from there, directly or indirectly, through constructor injection.
+Every object in the application flow is wired as one tree from a single
+composition root. `BasicScaffoldPlugin` (`src/BasicScaffoldPlugin.php`)
+declares services, bindings, arguments, shared instances, and delegations.
+`ServiceBasedPlugin` turns that declaration into running services through the
+injector, using constructor injection throughout.
 
-There are exactly two ways to defer part of that tree:
+![Four-tier dependency direction diagram showing Composition Root wiring Feature Subsystems, Infrastructure Interfaces, Concrete Infrastructure, and Exceptions, with Feature Subsystems blocked from depending on Concrete Infrastructure](images/dependency-layers.jpg)
 
-- **Lazy instantiation**, for performance or to break a circular dependency.
-  A service that does not need to hook into WordPress is stored as a
-  `LazilyInstantiatedService` and only built when first retrieved
-  (`ServiceBasedPlugin::instantiate_service()` in `src/Infrastructure/ServiceBasedPlugin.php`). `Conditional` and
-  `Delayed` services are not built at all until they are needed.
-- **On-demand instantiation through the injector**, when an object can only be
-  created later or is needed once per use. Such objects are still produced by
-  the injector, or by a factory the injector provides, never by the class that
-  needs them. `ViewFactory` is the example: services receive the factory and
-  ask it for a view each time they render.
+Only two mechanisms defer part of that object graph:
 
-**`new` is reserved for three cases:**
+- **Lazy instantiation:** services that do not hook into WordPress immediately
+  are stored as `LazilyInstantiatedService` and built on first retrieval
+  (`ServiceBasedPlugin::instantiate_service()` in
+  `src/Infrastructure/ServiceBasedPlugin.php`). `Conditional` and `Delayed`
+  services are not built until their static checks pass.
+- **On-demand instantiation:** when an object must be created later or once per
+  use, a service receives a factory (such as `ViewFactory`) or the `Injector`
+  itself and asks it to construct the object.
 
-- **Value objects**: small, immutable objects that represent a value rather
-  than a collaborator, such as an identifier, a validated path or a date
-  range. Exceptions, created through their named constructors, fall in the
-  same category.
-- **Factories**: a factory's whole job is instantiation, and its internals are
-  encapsulated, so it may create what it produces with `new`
-  (`TemplatedViewFactory::create()` in `src/Infrastructure/View/TemplatedViewFactory.php`). Going through the
-  injector instead is allowed but not required: the factory is assumed to
-  know best how to build its product. The same goes for managing instances:
-  `BasicScaffoldPluginFactory::create()` keeps the one plugin instance in a static
-  variable (`src/BasicScaffoldPluginFactory.php`). That works around a
-  limitation of WordPress core, which needs static access to the plugin from
-  outside the object graph, for example for the activation hooks. Because the
-  state is encapsulated in the factory, it does not leak into the rest of the
-  code. Static state anywhere else is not acceptable.
-- **Poka-yoke defaults**: an optional constructor dependency that falls back to
-  the built-in implementation when none is passed (principle 3).
+**`new` is restricted to three cases:**
 
-Anything else with behaviour that is part of the application flow (a service,
-a repository, a view, an adapter around a WordPress API) is never created with
-`new` in the class that uses it.
+1. **Value objects and exceptions:** small immutable values (identifiers,
+   validated paths, asset declarations) and exceptions built through their
+   named constructors.
+2. **Factories:** instantiation is a factory's sole job, so it may call `new`
+   internally (`TemplatedViewFactory::create()` in
+   `src/Infrastructure/View/TemplatedViewFactory.php`). Similarly,
+   `BasicScaffoldPluginFactory::create()` (`src/BasicScaffoldPluginFactory.php`)
+   holds the single shared plugin instance in a static variable so WordPress
+   lifecycle hooks can reach it without leaking static state into the rest of
+   the codebase.
+3. **Poka-yoke defaults:** nullable interface constructor parameters falling
+   back to a built-in implementation (principle 3).
+
+Any other collaborator (service, repository, view, or WordPress adapter) is
+injected, never constructed with `new` inside its consumer.
 
 ### Reaching the object graph from outside it
 
-Some code needs a service but is not part of the graph: a callback that
-WordPress only accepts as a static method, such as the uninstall hook, or the
-activation hooks in the main plugin file. The answer is never a service
-locator. It depends on which side of the graph's edge the code is on:
+Some WordPress entry points demand static callables (activation hooks,
+`register_uninstall_hook()`). A service locator is never the right fix. The
+correct pattern depends on which side of the boundary the caller lives on:
 
-- **Inside the graph**, a class receives what it needs through its
-  constructor. When it needs an object later or once per use, it receives a
-  factory, or the injector (`ServiceBasedPlugin::register_services()` in `src/Infrastructure/ServiceBasedPlugin.php`),
-  and calls only `make()` on it. When it has to
-  choose between implementations at runtime, it receives a typed registry for
-  that one concept. It never looks a service up in the container.
-- **At the edge**, where WordPress calls in from outside, a listed *bridge*
-  gets the plugin through the plugin factory and delegates at once to instance
-  methods, as the activation hooks in `basic-scaffold.php` and the
-  uninstall bridge `BasicScaffoldUninstallHook::uninstall()` (`src/BasicScaffoldUninstallHook.php`) do. A bridge
-  holds no state and no logic of its own. Activation, deactivation and
-  uninstall propagate exceptions on purpose in both debug modes, as principle 10
-  explains.
-- **Outside the plugin**, in a theme or another plugin, there is no bridge.
-  That code integrates through the plugin's hooks (principle 13), never by
-  reaching into the graph. The plugin factory and `Plugin::get_container()`
-  are public because the plugin's own edges and its tests need them, not as
-  an API for other code: the container holds the injector next to the
-  registered services, and whether a given service is in it depends on the
-  request and on how far the lifecycle has run.
+- **Inside the graph:** receive dependencies through the constructor. For
+  on-demand creation, inject a factory or `Injector`
+  (`ServiceBasedPlugin::register_services()` in
+  `src/Infrastructure/ServiceBasedPlugin.php`) and call only `make()`. For
+  runtime selection, inject a typed registry. Never pull services out of the
+  container.
+- **At the edge:** use a listed *bridge* that fetches the plugin from the
+  plugin factory and delegates immediately to an instance method, as
+  `basic-scaffold.php` and `BasicScaffoldUninstallHook::uninstall()`
+  (`src/BasicScaffoldUninstallHook.php`) do. A bridge holds no state and no
+  feature logic. Activation, deactivation, and uninstall intentionally let
+  exceptions propagate in both debug modes (principle 10).
+- **Outside the plugin (themes or other plugins):** there is no bridge. Third
+  parties integrate through the plugin's hooks (principle 13), not by reaching
+  into internal containers. `BasicScaffoldPluginFactory::create()` and
+  `Plugin::get_container()` are public for edge hooks and tests, not as an
+  external API: the container also holds the injector, and its service contents
+  vary by request and lifecycle stage.
 
-The [patterns](patterns.md#i-need-a-service-locator) show each case with
-code, and [I need a public API for themes or other plugins](patterns.md#i-need-a-public-api-for-themes-or-other-plugins)
-shows the hooks.
+See [I need a service locator](patterns.md#i-need-a-service-locator) and
+[I need a public API for themes or other plugins](patterns.md#i-need-a-public-api-for-themes-or-other-plugins)
+for concrete examples.
 
 ## 6. Final by default
 
-Concrete classes are `final`. Variation happens through interfaces and
-injected collaborators, not through inheritance. Only classes deliberately
-designed as a base are open: `ServiceBasedPlugin` is abstract so the
-composition root can extend it (`src/Infrastructure/ServiceBasedPlugin.php`),
-and `SimpleView` is the base that `TemplatedView` builds on
-(`src/Infrastructure/View/SimpleView.php`). Every other class in `src/` is
-`final`, and new classes follow suit unless they are designed for extension
-from the start.
+Concrete classes are `final`. Vary behavior through interfaces and composition,
+not inheritance hierarchies that couple subclasses to internal details.
+
+Only classes explicitly designed as base classes stay open: `ServiceBasedPlugin`
+(`src/Infrastructure/ServiceBasedPlugin.php`) is abstract for composition roots
+to extend, and `SimpleView` (`src/Infrastructure/View/SimpleView.php`) is the
+documented base for `TemplatedView`. Every other concrete class in `src/` is
+`final`.
 
 ## 7. Show the alternative to WordPress anti-patterns
 
-Many patterns that are common throughout the WordPress ecosystem work against
-object-oriented design. The scaffold avoids them and, as companion code to a
-book, shows the better alternative so that plugins built on it learn it too.
+Many common WordPress patterns break testability and hide state. Because teams
+copy patterns from this scaffold into real plugins, it rejects those shortcuts
+and demonstrates the cleaner alternative directly:
 
 | Common anti-pattern | What the scaffold does instead |
 | --- | --- |
-| Registering hooks in a constructor, so creating an object changes global state | Constructors only store dependencies. Hooks are added in `register()` (`Registerable`) through the injected `Hooks` collaborator, called by the plugin at the right time (`SampleBackendService::register()` in `src/SampleSubsystem/SampleBackendService.php`). [Pattern](patterns.md#i-need-to-add-hooks) |
-| Calling `add_action()` or `add_filter()` directly from a service, so one unhandled exception takes the whole page down | Services inject `Hooks` (`GuardedHooks`), which runs every callback inside the plugin's `ExceptionBoundary`: loud in debug mode, graceful degradation in production. [Pattern](patterns.md#i-need-to-add-hooks) |
-| Singletons with `::instance()` and static state | Shared instances come from the injector (`share()`). The plugin factory keeps one shared plugin instance without the Singleton pattern (`BasicScaffoldPluginFactory::create()` in `src/BasicScaffoldPluginFactory.php`). [Pattern](patterns.md#i-need-a-singleton) |
-| A service locator, such as a static `Services::get( 'id' )` | Each need behind it has its own answer: constructor injection, a factory, a typed registry, `share()`, or a bridge at the edge of the object graph (principle 5). [Pattern](patterns.md#i-need-a-service-locator) |
-| A global variable or singleton so that WordPress callbacks can reach the plugin | A bridge gets the plugin through the plugin factory and delegates at once (`basic-scaffold.php`). [Pattern](patterns.md#i-need-to-reach-the-plugin-from-a-static-wordpress-callback) |
-| Creating collaborators with `new` inside a class, or pulling them from globals | Dependencies are injected through the constructor and configured as bindings in the composition root. [Pattern: creating objects](patterns.md#i-need-to-create-objects-on-demand), [WordPress state](patterns.md#i-need-wordpress-state-such-as-the-current-post) |
-| `is_admin()` checks wrapped around hook calls throughout the code | A service states when it is needed once, in `Conditional::is_needed()` (`SampleBackendService::is_needed()` in `src/SampleSubsystem/SampleBackendService.php`). [Pattern](patterns.md#i-need-a-service-only-in-some-requests) |
-| Hooking to an early action just to wait for a later one | A service names its registration action through `Delayed`, and the plugin defers it. [Pattern](patterns.md#i-need-to-hook-in-later) |
-| Asking query-dependent conditions before the query has run | A `Conditional` service also implements `Delayed` and returns `wp` or a later action from `get_registration_action()`, so the plugin waits before asking `is_needed()`. [Pattern](patterns.md#i-need-to-hook-in-later) |
-| Doing work when a file is included | Only `basic-scaffold.php` has side effects; everything else is autoloadable declarations. [Pattern](patterns.md#i-need-to-run-code-when-the-plugin-file-loads) |
-| One god class holding the whole plugin | A composition root wires small services, each with one responsibility. [Pattern](patterns.md#i-need-to-add-a-feature) |
-| Echoing HTML from business logic | Output goes through views from a `ViewFactory`, escaped by default. [Pattern](patterns.md#i-need-to-print-output) |
+| Registering hooks in a constructor, mutating global state on `new` | Constructors only assign dependencies. Hooks go in `Registerable::register()` through injected `Hooks` (`SampleBackendService::register()` in `src/SampleSubsystem/SampleBackendService.php`). [Pattern](patterns.md#i-need-to-add-hooks) |
+| Calling `add_action()` or `add_filter()` directly from a service, letting one exception white-screen the page | Services inject `Hooks` (`GuardedHooks`), running callbacks inside `ExceptionBoundary` (loud in debug mode, graceful degradation in production). [Pattern](patterns.md#i-need-to-add-hooks) |
+| Singletons with `::instance()` and global static state | Shared instances are declared in the composition root (`share()`). The plugin factory holds one instance without the Singleton pattern (`BasicScaffoldPluginFactory::create()` in `src/BasicScaffoldPluginFactory.php`). [Pattern](patterns.md#i-need-a-singleton) |
+| A static service locator (`Services::get( 'id' )`) | Use constructor injection, a factory, a typed registry, `share()`, or an edge bridge (principle 5). [Pattern](patterns.md#i-need-a-service-locator) |
+| Globals or singletons so WordPress callbacks can find the plugin | A stateless edge bridge fetches the plugin from the factory and delegates immediately (`basic-scaffold.php`). [Pattern](patterns.md#i-need-to-reach-the-plugin-from-a-static-wordpress-callback) |
+| Calling `new` on collaborators or reading `global` inside services | Inject collaborators through the constructor and configure bindings in the composition root. [Creating objects](patterns.md#i-need-to-create-objects-on-demand), [WordPress state](patterns.md#i-need-wordpress-state-such-as-the-current-post) |
+| Scattering `is_admin()` checks around hook calls | State the condition once in `Conditional::is_needed()` (`SampleBackendService::is_needed()` in `src/SampleSubsystem/SampleBackendService.php`). [Pattern](patterns.md#i-need-a-service-only-in-some-requests) |
+| Hooking early just to hook a later action | Implement `Delayed` and let the infrastructure defer registration. [Pattern](patterns.md#i-need-to-hook-in-later) |
+| Checking query conditionals before the query runs | Combine `Conditional` with `Delayed` returning `wp` or later so `is_needed()` runs after the query. [Pattern](patterns.md#i-need-to-hook-in-later) |
+| Running side effects on file include | Only `basic-scaffold.php` executes code on include; everything under `src/` is pure declarations. [Pattern](patterns.md#i-need-to-run-code-when-the-plugin-file-loads) |
+| One god class holding the whole plugin | One composition root wiring small, single-purpose services. [Pattern](patterns.md#i-need-to-add-a-feature) |
+| Echoing HTML inside business logic | Render views via `ViewFactory`, escaped by default. [Pattern](patterns.md#i-need-to-print-output) |
 
-When reviewing a change, an anti-pattern from this list is a defect even if
-the code works.
+In code review, an anti-pattern from this table is a defect even when it works.
 
 ## 8. Types name concepts, not just data
 
-Names say what a type is, never what kind of type it is. A type that starts
-as one concrete class can later be promoted to an interface with several
-implementations without breaking a single type hint, `instanceof` or `catch`.
-Principle 5 confines `new` of collaborators to factories and the composition
-root, so the promotion breaks nothing outside them; principle 6 makes classes
-`final`, so no subclass breaks either. A name that encodes the kind
-(`FooInterface`, `IFoo`, `AbstractFoo`, `FooImpl`) is wrong the moment the kind
-changes, and renaming it breaks every hint. Implementations are named by what
-distinguishes them (`Simple…`, `WordPress…`, `Cached…`), never `…Impl`,
-`Default…` or `Base…`. The interfaces `Injector`, `ServiceContainer`, `View`,
-`ViewFactory`, `DebugMode` and `Plugin` name their concepts; `SimpleInjector`,
-`SimpleServiceContainer`, `TemplatedViewFactory` and `WordPressDebugMode` name
-what distinguishes their implementations. The abstract base
-`ServiceBasedPlugin` and the trait `Stringify` follow the same rule.
-One name is an approved exception: the trait `DefaultRegistrationPriority`
-supplies the default registration priority of a `Delayed` service, so
-"default" describes the behaviour it provides, not a kind of implementation.
-The maintainer ruled on that one name
-([#36](https://github.com/mwpd/basic-scaffold/issues/36)); it does not open
-`Default…` names in general.
-Exceptions name the failure, such as `FailedToLoadView` and `InvalidService`;
-only the configured exception marker interface (`BasicScaffoldException` in
-this scaffold) may end in `Exception`.
+Type names describe **what a concept is**, never its PHP construct kind. If a
+concrete class later becomes an interface with multiple implementations, its
+name stays valid across every type hint, `instanceof`, and `catch` (because
+principle 5 keeps `new` in factories/composition root and principle 6 prevents
+subclassing).
 
-Types are used for concepts as well as for data structures. When two things
-mean different things, they get different types, even if they share the same
-underlying data.
+- **Avoid kind markers:** never write `FooInterface`, `IFoo`, `AbstractFoo`,
+  `BaseFoo`, `DefaultFoo`, or `FooImpl`.
+- **Name implementations by what distinguishes them:** `SimpleInjector`,
+  `SimpleServiceContainer`, `TemplatedViewFactory`, `WordPressDebugMode`,
+  `ServiceBasedPlugin`, `Stringify`. The single approved exception is the
+  `DefaultRegistrationPriority` trait, where "default" describes the priority
+  behavior it supplies rather than a generic implementation
+  ([#36](https://github.com/mwpd/basic-scaffold/issues/36)).
+- **Name exceptions by failure:** `FailedToLoadView`, `InvalidService`. Only
+  the marker interface (`BasicScaffoldException`) may end in `Exception`.
 
-In the code:
+Use distinct types for distinct domain concepts even when they wrap the same
+primitive. A post ID and a user ID are both integers; distinct types turn an
+accidental swap into a static analysis error rather than a subtle bug. In the
+scaffold:
 
-- `Service` is a pure marker interface with no methods: it exists only to name
-  the concept. `ServiceContainer::get()` returns a `Service`
-  (`src/Infrastructure/ServiceContainer.php`), not just any object.
-  `Registerable`, `Conditional`, `Delayed` and the other service interfaces
-  each name one capability.
-- Failures are typed by category (`src/Exception/`), such as
-  `FailedToLoadView`, `InvalidService` and `InvalidContextProperty`, rather than
-  generic exceptions with different messages.
+- `Service` is a pure marker interface so `ServiceContainer::get()`
+  (`src/Infrastructure/ServiceContainer.php`) returns a `Service`, not an
+  arbitrary object. `Registerable`, `Conditional`, and `Delayed` each name one
+  capability.
+- Failures live as dedicated classes in `src/Exception/` (`FailedToLoadView`,
+  `InvalidService`, `InvalidContextProperty`) rather than generic exceptions
+  differentiated only by message strings.
 
-For new code: prefer a small value object or a dedicated interface over a bare
-`int`, `string` or `array` whenever the meaning matters. A post ID and a user ID
-are both integers, but mixing them up should be a type error, not a runtime
-surprise. The strict static analysis (PHPStan at `max`, Psalm at level 2) is
-there to enforce exactly this.
+PHPStan at `max` and Psalm at level 2 enforce this discipline.
 
 ## 9. Never trust what WordPress hands over
 
 WordPress data is loosely typed: options, post meta, filter return values,
-request parameters, globals and query results may hold anything, whatever their
-documentation claims. The scaffold makes no assumptions about such input.
+request superglobals, and query results can hold unexpected values regardless
+of docblocks. Treat all incoming WordPress data as untrusted.
 
-At every boundary where data comes from WordPress:
+At every incoming boundary:
 
-1. **Sanitize, validate and normalize** it as fully as possible.
-2. **Transform** it into an internal type, failing loudly with a specific
-   exception when that is impossible.
-3. From then on, internal code relies on the internal type and does not
-   re-check it.
+1. **Sanitize, validate, and normalize** the raw value completely.
+2. **Convert it into a strict internal type**, throwing a specific exception if
+   it is invalid.
+3. **Trust the internal type downstream** without re-checking it everywhere.
 
-In the code: the service list passes through a filter that any plugin can
-hook, so `ServiceBasedPlugin` checks that it is an array, and that each entry
-has a string identifier and names an existing class implementing `Service`,
-before using it. It throws `InvalidConfiguration` or `InvalidService` on
-anything unexpected (`ServiceBasedPlugin::normalize_services()` in `src/Infrastructure/ServiceBasedPlugin.php`).
-Bindings, arguments, shared instances and delegations receive the same
-treatment after their filters, raising `InvalidConfiguration`, `InvalidService`
-or `InvalidArgument`. A binding must point to a subtype of what it binds,
-whenever both can be loaded (`ServiceBasedPlugin::parse_bindings()`), and the injector checks that a
-delegation returns an instance of the class it was registered for
-(`SimpleInjector::make_with_delegate()` in `src/Infrastructure/Injector/SimpleInjector.php`).
+For example, because third-party plugins can filter the service map,
+`ServiceBasedPlugin::normalize_services()`
+(`src/Infrastructure/ServiceBasedPlugin.php`) validates that the result is an
+array of string IDs pointing to existing `Service` classes, throwing
+`InvalidConfiguration` or `InvalidService` otherwise. Bindings, arguments,
+shared instances, and delegations undergo the same checks
+(`ServiceBasedPlugin::parse_bindings()` checks subtype compatibility;
+`SimpleInjector::make_with_delegate()` in
+`src/Infrastructure/Injector/SimpleInjector.php` verifies delegate return
+types).
 
-**Output is escaped for the context it lands in.** The reverse direction gets
-the same care. Values a view reads as properties are escaped by default
-(`SimpleView::__get()` in `src/Infrastructure/View/SimpleView.php`), and a template runs in a
-scope of its own, so neither a context key named like one of the view's
-properties nor an assignment to `$this` can get around that
-(`SimpleView::include_template()` in `src/Infrastructure/View/SimpleView.php`). A value fetched with
-`raw()` is the explicit exception, and the template must then escape it for
-where it is printed: HTML text, an attribute, a URL or JavaScript each need
-their own escaping, using WordPress's matching `esc_*` function.
-What a presenter method returns to a template follows the same rule: strings
-are escaped, and markup the presenter builds on purpose comes back as
-`SafeHtml`, which the presenter answers for
-(`SimpleTemplateScope::__call()` in `src/Infrastructure/View/SimpleTemplateScope.php`).
+**Outgoing output is escaped for its context.** Views escape properties read
+through `$this->prop` by default (`SimpleView::__get()` in
+`src/Infrastructure/View/SimpleView.php`) and run inside an isolated template
+scope so context keys cannot shadow internal properties and assigning to `$this`
+fails (`SimpleView::include_template()` in
+`src/Infrastructure/View/SimpleView.php`). Reading unescaped data requires an
+explicit `raw()` call, which must then be escaped with the matching `esc_*`
+function for HTML text, attributes, URLs, or JavaScript. Presenter methods
+follow the same rule: returned strings are escaped automatically, while
+intentional markup returns `SafeHtml` (`SimpleTemplateScope::__call()` in
+`src/Infrastructure/View/SimpleTemplateScope.php`).
+
+![Two-stage view diagram showing template lookup from child theme to parent theme to plugin views, feeding into TemplateScope where properties and presenters auto-escape while raw requires esc functions](images/view-rendering-and-overrides.jpg)
 
 ## 10. Errors are exceptions
 
-Inside the plugin, every error condition is an exception. The scaffold does not
-use WordPress's usual error mechanisms internally: it does not return
-`WP_Error` objects, return `false` or `null` to signal a failure, write to the
-server log with `error_log()`, or raise notices with `trigger_error()` or
-`_doing_it_wrong()`. None of these appear anywhere in `src/`.
+Inside the plugin, every failure is an exception. Code in `src/` never returns
+`WP_Error`, returns `false` or `null` to signal failure, calls `error_log()`,
+or triggers notices with `trigger_error()` or `_doing_it_wrong()`.
 
-WordPress itself still speaks in those terms, so the translation happens at
-the boundary, in the same place as principle 9:
+Translation to and from WordPress idioms happens strictly at the edges:
 
-- **Coming in:** a `WP_Error` or a falsy failure value returned by a WordPress
-  function is turned into an exception right where the call is made.
-- **Going out:** where WordPress expects a `WP_Error` (a REST callback, for
-  example) or a user-facing message, the edge code catches the exception and
-  converts it. Internal code never does that conversion itself.
+- **Inbound:** convert a `WP_Error` or falsy failure from a core call into an
+  exception right at the call site.
+- **Outbound:** where a WordPress API requires a `WP_Error` (such as a REST
+  controller) or user message, catch the exception at the edge and translate it.
 
-The exceptions follow a fixed shape (`src/Exception/`):
+All exceptions in `src/Exception/` follow one contract:
 
-- **They keep PHP's own hierarchy.** Each exception extends the SPL exception
-  that matches its category: `InvalidArgumentException` for invalid input or
-  configuration (`InvalidService`, `InvalidConfiguration`, `InvalidPath`), and
-  `RuntimeException` for failures while running (`FailedToMakeInstance`,
-  `FailedToLoadView`, `FailedToEscapeValue`). Callers can catch by category
-  without knowing the scaffold's classes.
-- **They share one marker interface.** Every exception implements
-  `BasicScaffoldException` (`src/Exception/BasicScaffoldException.php`), so
-  everything this plugin throws can be caught in one place.
-- **Each kind of failure gets its own class.** A new kind of failure gets a
-  dedicated, `final` exception rather than a generic exception with a
-  different message. Related conditions within one kind share that class
-  through separate named constructors, and get their own class once callers
-  need to tell them apart.
-- **Named constructors build the message.** Exceptions are created through
-  static constructors that state the cause, such as
-  `FailedToMakeInstance::for_circular_reference()`
-  (`src/Exception/FailedToMakeInstance.php`) or
-  `InvalidService::from_service_id()`. Messages stay consistent, and the
-  `Stringify` trait renders arbitrary values safely inside them.
-- **They keep their cause.** When a lower-level failure is translated, the
-  original is passed on as the previous exception, as `FailedToLoadView::from_view_exception()` does
-  (`src/Exception/FailedToLoadView.php`).
+- **SPL hierarchy:** extend `InvalidArgumentException` for invalid input or
+  configuration (`InvalidService`, `InvalidConfiguration`, `InvalidPath`) and
+  `RuntimeException` for runtime failures (`FailedToMakeInstance`,
+  `FailedToLoadView`, `FailedToEscapeValue`), so callers can catch by category.
+- **Single marker interface:** every exception implements
+  `BasicScaffoldException` (`src/Exception/BasicScaffoldException.php`).
+- **One `final` class per failure kind:** related causes share a class via
+  named constructors and split into separate classes once callers need to catch
+  them separately.
+- **Named static constructors:** build consistent messages (such as
+  `FailedToMakeInstance::for_circular_reference()` in
+  `src/Exception/FailedToMakeInstance.php` or `InvalidService::from_service_id()`),
+  using `Stringify` to format arbitrary values safely.
+- **Preserve the previous exception:** always pass the caught cause through
+  (as in `FailedToLoadView::from_view_exception()` in
+  `src/Exception/FailedToLoadView.php`).
 
-**Exceptions never reach the end user.** They are for internal communication
-and for developers. At the point where control is handed back to WordPress (a
-hook callback, a rendered view, a REST response), the exception is caught and
-the code falls back to how WordPress works:
+**Exceptions never reach the end user.** At runtime boundaries, control returns
+to WordPress in one of two modes:
 
-- **With debug mode on** (`DebugMode`, backed by `WP_DEBUG`), problems surface
-  immediately and loudly, so a developer sees what went wrong and where.
-- **With debug mode off**, the broken part degrades gracefully and the rest of
-  the site keeps working. A view that fails renders nothing. That field or
-  notice is still broken, but the page around it is not taken down with it.
+- **Debug mode on (`DebugMode` / `WP_DEBUG`):** fail immediately and loudly so
+  developers see the exact error and stack trace.
+- **Debug mode off (production):** contain the failure and degrade gracefully
+  so the rest of the site stays online.
 
-**Registration, service callbacks, assets and views enforce this boundary.**
-`ExceptionBoundary` (`src/Infrastructure/ExceptionBoundary.php`), backed by
+![Diagram showing an internal exception hitting ExceptionBoundary and splitting into loud failure when WP_DEBUG is on versus isolated graceful degradation keeping the page intact when WP_DEBUG is off](images/exception-boundary.jpg)
+
+`ExceptionBoundary` (`src/Infrastructure/ExceptionBoundary.php`), implemented by
 `WordPressExceptionBoundary` (`src/Infrastructure/Failure/WordPressExceptionBoundary.php`)
-and `FailureSite` (`src/Infrastructure/Failure/FailureSite.php`), centralizes
-the runtime policy: rethrow the original `Throwable` unchanged when debug mode
-is on, or fire the prefixed `mwpd.basic_scaffold.failure_contained` action (with
-a re-entrancy guard) and return so the caller degrades gracefully when debug
-mode is off. `ServiceBasedPlugin` delegates `ExceptionBoundary::class` to that
-shared instance and applies it across:
+with `FailureSite` (`src/Infrastructure/Failure/FailureSite.php`), enforces this
+policy consistently: rethrow unchanged in debug mode, or fire the prefixed
+`mwpd.basic_scaffold.failure_contained` action (guarded against re-entrancy)
+and degrade in production. `ServiceBasedPlugin` delegates
+`ExceptionBoundary::class` to that shared instance across four runtime sites:
 
 - **Service registration** (`ServiceBasedPlugin::register_services()`,
-  `ServiceBasedPlugin::maybe_register_service()`): a failure inside a single
-  service's `is_needed()`, construction, or `register()` is isolated to that
-  service, which never enters the container (tracked through explicit
-  registering/registered/failed state), is never retried, and causes its
-  dependents to be skipped cleanly while unrelated services still register. A
-  whole-run configuration or graph failure (invalid normalized declarations,
-  dependency cycles, unknown or unregistered dependencies) stops further
-  scheduling for the request while keeping already-registered services intact.
-  Exceptions thrown by third-party listeners on the plugin's own configuration
-  filters stay outside the boundary and propagate unchanged.
+  `ServiceBasedPlugin::maybe_register_service()`): a failure in `is_needed()`,
+  construction, or `register()` isolates that single service (tracked via
+  explicit registering/registered/failed state, never added to the container,
+  never retried) and skips its dependents while unrelated services proceed. A
+  whole-run configuration or graph error stops further scheduling while keeping
+  already-registered services intact. Exceptions from third-party listeners on
+  configuration filters stay outside the boundary and propagate unchanged.
 - **Service hook callbacks** (`Hooks` in `src/Infrastructure/Hooks.php`,
   `GuardedHooks` in `src/Infrastructure/Hook/GuardedHooks.php`, and
-  `GuardedCallback` in `src/Infrastructure/Hook/GuardedCallback.php`): feature
-  services inject the shared `Hooks` collaborator and register, query and remove
-  callbacks through it. Each callback runs in strict mode inside
-  `ExceptionBoundary` (without extra output buffering, since views buffer their
-  own templates). In production, a failing filter returns its unmodified first
-  argument and a failing action returns nothing, while the diagnostic action
-  fires with `FailureSite::HOOK`. Callbacks declaring by-reference parameters
-  are rejected with `InvalidArgument` at registration time rather than silently
-  discarding reference writes.
-- **Asset loading** (`ServiceBasedPlugin::enqueue_assets_of()`): a failure in
-  a service's `get_assets()` or while enqueueing rethrows unchanged in debug
-  mode, and in production reports through `ExceptionBoundary`, skips that
-  service's remaining assets for the enqueue point, and continues other
-  services.
+  `GuardedCallback` in `src/Infrastructure/Hook/GuardedCallback.php`): services
+  register, query, and remove hooks through shared `Hooks`. Each callback runs
+  under `strict_types=1` inside `ExceptionBoundary` (without adding extra
+  output buffers, since views manage their own). In production, failing filters
+  return their unmodified first argument and failing actions return nothing,
+  firing the diagnostic action with `FailureSite::HOOK`. By-reference callback
+  parameters are rejected at registration time with `InvalidArgument`.
+- **Asset loading** (`ServiceBasedPlugin::enqueue_assets_of()`): rethrows in
+  debug mode; in production reports through `ExceptionBoundary`, skips the
+  failing service's remaining assets for that enqueue point, and continues
+  other services.
 - **Views** (`SimpleView::render()` in `src/Infrastructure/View/SimpleView.php`,
-  `TemplatedViewFactory::create()` in `src/Infrastructure/View/TemplatedViewFactory.php`):
-  in debug mode, view factories rethrow the original exception and
-  `SimpleView::render()` throws `FailedToLoadView` with the template's
-  exception as its cause; in production, factories return `EmptyView` and a
-  failing template renders `''` after discarding any output buffers it opened.
+  `TemplatedViewFactory::create()` in
+  `src/Infrastructure/View/TemplatedViewFactory.php`): in debug mode, factories
+  rethrow and `SimpleView::render()` wraps template failures in
+  `FailedToLoadView`; in production, factories return `EmptyView` and failed
+  templates discard partial output buffers and return `''`.
 
-**Lifecycle events are an approved exception and propagate in both modes.** A
-failure in activation, deactivation, site initialization/removal, or uninstall
-propagates to WordPress unchanged with debug mode on or off alike
-([ruling on #34](https://github.com/mwpd/basic-scaffold/issues/34)). If a
-registration failure was contained earlier in the same request, a later
-`activate()` or `deactivate()` call rethrows it before dispatching any service
-so lifecycle work never runs over a partial graph. For scoped events, the
-plugin:
+**Lifecycle events propagate in both modes by design.** Failures during
+activation, deactivation, site initialization/removal, or uninstall always
+propagate unchanged regardless of `WP_DEBUG`
+([ruling on #34](https://github.com/mwpd/basic-scaffold/issues/34)). If an
+earlier registration failure was contained in the same request, `activate()` or
+`deactivate()` rethrows it first so lifecycle code never runs over a partial
+graph. For scoped events, the plugin:
 
-- switches back to the site that was current before it lets the exception
-  leave the switched site;
-- stops at the first failure: no later service, site or phase runs, and no
-  failures are collected into a combined exception;
-- undoes nothing that already ran. Every lifecycle step is idempotent
-  (principle 11), so the way back is to fix the cause and run the step again;
-- registers the uninstall callback again before a failed uninstall
-  propagates, so that deleting the plugin again retries the cleanup.
+1. Restores the previous site context before letting the exception escape.
+2. Stops at the first failure without running later sites/phases or aggregating
+   exceptions.
+3. Leaves completed work in place, relying on idempotency (principle 11) so
+   fixing the bug and re-running completes cleanly.
+4. Re-registers the uninstall callback before propagating a failed uninstall so
+   deleting the plugin again retries cleanup.
 
-The exception can interrupt what WordPress was doing: a network activation
-stops part-way through the network, and a site that is being created or
-deleted can be left half done. That is the price of not reporting a success
-that did not happen. Parameterless `Activateable` and `Deactivateable` calls
-follow the same propagation policy so every lifecycle event behaves consistently.
-
-This is the same compromise as principle 4: clean, strict code inside, and the
-WordPress way at the edges, where forcing the clean approach would create more
-problems than it solves.
+Interrupting WordPress here is intentional: reporting a false success on a
+half-activated or half-uninstalled plugin causes worse damage later.
 
 ## 11. Lifecycle steps are idempotent
 
-Registering, activating, deactivating and uninstalling are safe to run more
-than once, in every site and network they reach.
-WordPress can reach the same step through more than one path: activation, for
-example, registers the services itself because `plugins_loaded` has already
-fired in that request. So the plugin skips registration when it has already
-happened (`ServiceBasedPlugin::register_services()` in `src/Infrastructure/ServiceBasedPlugin.php`), and never
-registers the same service twice (`ServiceBasedPlugin::maybe_register_service()`).
-A step that runs a second time must leave the plugin exactly as the first run
-did. The scoped lifecycle steps rely on it most: a network activation or an
-uninstall that failed part-way is retried by running it again, over the sites
-that were already done as well as the ones that were not.
+Registration, activation, deactivation, and uninstalling must be safe to run
+repeatedly across every site and network they touch.
+
+WordPress often reaches the same step through multiple paths. During activation,
+for instance, `plugins_loaded` has already fired, so activation triggers
+service registration itself. `ServiceBasedPlugin::register_services()` and
+`ServiceBasedPlugin::maybe_register_service()`
+(`src/Infrastructure/ServiceBasedPlugin.php`) ensure registration runs once and
+no service registers twice. Scoped multisite steps depend on idempotency even
+more: retrying a partially failed network activation or uninstall runs over
+already-completed sites as well as remaining ones, and the second run must be a
+safe no-op.
 
 ## 12. Extension points run at a hook, never at include time
 
-Filters that let other code change the plugin, such as its services or its
-injector configuration, are applied on a WordPress action, never while the
-plugin file is being included. At include time, plugins loaded after this one
-have had no chance to add their callbacks, so an extension point that runs
-then only works for code that happens to load earlier. So the plugin applies
-its filters during registration at `plugins_loaded`: the `services` filter
-in `ServiceBasedPlugin::resolve_services()`, and the injector
-filters via `ServiceBasedPlugin::configure_injector()`, because the injector is configured in
-`ServiceBasedPlugin::register_services()` (`src/Infrastructure/ServiceBasedPlugin.php`) and not in the constructor.
+Configuration filters that let other plugins modify services or injector wiring
+always run inside a WordPress action, never while the plugin file is being
+included.
+
+At include time, plugins loaded alphabetically later have not had a chance to
+register callbacks, making extension points load-order dependent. This scaffold
+therefore applies its `services` filter in `ServiceBasedPlugin::resolve_services()`
+and its injector filters in `ServiceBasedPlugin::configure_injector()` during
+`ServiceBasedPlugin::register_services()`
+(`src/Infrastructure/ServiceBasedPlugin.php`) at `plugins_loaded`, never in the
+constructor.
 
 ## 13. One plugin, to arbitrary complexity
 
-The scaffold solves everything a single plugin needs, however large that
-plugin grows. It deliberately contains no mechanisms for interoperability,
-collaboration or synchronization between plugins.
+This scaffold solves everything a single plugin needs at any scale. It
+deliberately omits cross-plugin coordination protocols or shared plugin
+runtimes:
 
-- A plugin's hooks are its public integration surface for other code: the
-  filters it applies to its own configuration while it registers, and the
-  actions and filters its services offer where they act. That is the extent
-  of cross-plugin support. For now, the scaffold supplies no other public
-  PHP API, such as a static facade, template-tag functions or a service
-  lookup. Whether extensions need one is an open question (#144).
-- Service identifiers name services in that configuration: they key the
-  `services` filter and are what `HasDependencies` lists. They are not
-  handles for fetching services out of the container from outside the
-  plugin.
-- When plugins genuinely need to share infrastructure or coordinate, that
-  belongs in a separate, dedicated mechanism or boilerplate, not here.
+- **Hooks are the public integration surface:** other plugins extend this
+  plugin through its configuration filters at `plugins_loaded` and through
+  prefixed actions and filters exposed by individual services. There is no
+  static facade, template-tag library, or external service lookup (whether
+  extensions ever need one remains open in #144).
+- **Service IDs are internal configuration keys:** they key the `services`
+  filter and `HasDependencies`, not an external lookup API.
+- **Shared runtimes belong elsewhere:** if multiple plugins truly need to
+  coordinate, that calls for a dedicated integration layer, not boilerplate
+  inside a single-plugin scaffold.
 
-**Everything public carries the plugin's prefix**, so that several plugins
-built from this scaffold can run side by side without clashing. That covers
-hook names and service identifiers (`BasicScaffoldPlugin::HOOK_PREFIX`,
-`BasicScaffoldPlugin::SERVICE_PREFIX`, `BasicScaffoldPlugin::SAMPLE_BACKEND_SERVICE_ID`,
-and `BasicScaffoldPlugin::SAMPLE_LOOP_SERVICE_ID` in `src/BasicScaffoldPlugin.php`), as
-well as option, meta and transient names, script and style handles, and the
-paths a theme uses to override the plugin's views. The prefixes prevent
-collisions; they are not a coordination protocol.
+**Every public name carries the plugin's prefix** so multiple plugins built
+from this scaffold run side by side without collisions. That includes hook
+names, service IDs (`BasicScaffoldPlugin::HOOK_PREFIX`,
+`BasicScaffoldPlugin::SERVICE_PREFIX`,
+`BasicScaffoldPlugin::SAMPLE_BACKEND_SERVICE_ID`, and
+`BasicScaffoldPlugin::SAMPLE_LOOP_SERVICE_ID` in `src/BasicScaffoldPlugin.php`),
+options, meta keys, transients, asset handles, and the theme view-override
+directory. Prefixes prevent collisions; they are not an inter-plugin protocol.
 
 ## 14. The code teaches
 
-This scaffold is companion code to a book, and the plugins generated from it
-copy what it does. Its code and comments are teaching material:
+Generated plugins copy what this template demonstrates, so clarity and accuracy
+in the sample code are functional requirements, not polish:
 
-- **Comments explain why**, not just what. The bootstrap is split into three
-  numbered steps that say what each one is for (`basic-scaffold.php`),
-  and the composition root is laid out the same way
-  (`src/BasicScaffoldPlugin.php`, sections 1 to 4).
-- **The samples must be correct.** Sample services and views are copied more
-  than anything else, so they demonstrate the full pattern, including escaping
-  and error handling, and they are covered by tests. A shortcut in a sample is
-  a defect, even when it is "only an example".
+- **Comments explain why, not what:** `basic-scaffold.php` splits startup into
+  three numbered phases explaining each responsibility, and
+  `src/BasicScaffoldPlugin.php` follows the same numbered layout (sections 1 to
+  4).
+- **Samples are held to production standards:** sample services and views are
+  the first files plugin authors copy. They demonstrate full escaping, boundary
+  error handling, and unit/integration test coverage. A shortcut in a sample is
+  a defect.
