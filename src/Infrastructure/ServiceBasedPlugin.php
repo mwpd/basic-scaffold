@@ -2546,19 +2546,39 @@ abstract class ServiceBasedPlugin implements Plugin, PluginLifecycle {
 	 * Get the debug mode the plugin's own error boundaries check.
 	 *
 	 * A failure while loading assets is rethrown in debug mode and skipped
-	 * otherwise. The default reads WP_DEBUG, as the views' default does. A
-	 * composition root that binds another DebugMode for its services returns
-	 * the same one here.
+	 * otherwise. Resolves DebugMode through the injector so bindings from
+	 * get_bindings(), the bindings filter, or a pre-configured injector passed
+	 * to the constructor take effect automatically; when DebugMode is not bound,
+	 * falls back to WordPressDebugMode (reading WP_DEBUG), matching the views'
+	 * built-in default (design principle 3).
 	 *
-	 * @throws FailedToMakeInstance If the injector does not make a debug mode.
+	 * @throws FailedToMakeInstance If a configured DebugMode cannot be made or
+	 *                              the injector returns an unexpected instance.
 	 *
 	 * @return DebugMode Debug mode to check.
 	 */
 	protected function get_debug_mode(): DebugMode {
-		$debug_mode = $this->injector->make( WordPressDebugMode::class );
+		$requested  = DebugMode::class;
+		$debug_mode = null;
+
+		try {
+			$debug_mode = $this->injector->make( DebugMode::class );
+		} catch ( FailedToMakeInstance $exception ) {
+			if (
+				FailedToMakeInstance::UNRESOLVED_INTERFACE !== $exception->getCode()
+				|| false === \strpos( $exception->getMessage(), '"' . DebugMode::class . '"' )
+			) {
+				throw $exception;
+			}
+		}
+
+		if ( null === $debug_mode ) {
+			$requested  = WordPressDebugMode::class;
+			$debug_mode = $this->injector->make( WordPressDebugMode::class );
+		}
 
 		if ( ! $debug_mode instanceof DebugMode ) {
-			throw FailedToMakeInstance::for_unexpected_instance( WordPressDebugMode::class, $debug_mode );
+			throw FailedToMakeInstance::for_unexpected_instance( $requested, $debug_mode );
 		}
 
 		return $debug_mode;

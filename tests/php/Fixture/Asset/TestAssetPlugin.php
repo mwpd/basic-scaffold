@@ -6,6 +6,7 @@ namespace MWPD\BasicScaffold\Tests\Fixture\Asset;
 
 use MWPD\BasicScaffold\Infrastructure\Asset\AssetLocation;
 use MWPD\BasicScaffold\Infrastructure\Asset\Assets;
+use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\Service\DebugMode;
 use MWPD\BasicScaffold\Infrastructure\ServiceBasedPlugin;
 use MWPD\BasicScaffold\Infrastructure\ServiceContainer;
@@ -33,20 +34,38 @@ final class TestAssetPlugin extends ServiceBasedPlugin {
 	private string $version = '';
 
 	/**
-	 * @param array<string,class-string> $services  Services, in registration order.
-	 * @param AssetRequests              $requests  Recorder the services receive.
-	 * @param Assets                     $assets    Asset loader.
-	 * @param ServiceContainer|null      $container Optional. Service container to use.
+	 * @var array<class-string, class-string>
+	 */
+	private array $bindings = [];
+
+	/**
+	 * @param array<string,class-string> $services       Services, in registration order.
+	 * @param AssetRequests              $requests       Recorder the services receive.
+	 * @param Assets                     $assets         Asset loader.
+	 * @param ServiceContainer|null      $container      Optional. Service container to use.
+	 * @param bool                       $enable_filters Optional. Whether to apply plugin filters.
+	 * @param Injector|null              $injector       Optional. Injector to use.
 	 */
 	public function __construct(
 		array $services,
 		AssetRequests $requests,
 		Assets $assets,
-		?ServiceContainer $container = null
+		?ServiceContainer $container = null,
+		bool $enable_filters = false,
+		?Injector $injector = null
 	) {
 		$this->services = $services;
 		$this->requests = $requests;
-		parent::__construct( false, null, $container, null, null, null, $assets );
+		parent::__construct( $enable_filters, $injector, $container, null, null, null, $assets );
+	}
+
+	/**
+	 * @param array<class-string, class-string> $bindings Injector interface bindings.
+	 */
+	public function with_bindings( array $bindings ): self {
+		$this->bindings = $bindings;
+
+		return $this;
 	}
 
 	public function with_debug_mode( DebugMode $debug_mode ): self {
@@ -75,6 +94,10 @@ final class TestAssetPlugin extends ServiceBasedPlugin {
 
 	protected function get_service_classes(): array {
 		return $this->services;
+	}
+
+	protected function get_bindings(): array {
+		return $this->bindings;
 	}
 
 	protected function get_delegations(): array {

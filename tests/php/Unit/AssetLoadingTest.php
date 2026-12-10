@@ -14,16 +14,22 @@ declare( strict_types=1 );
 namespace MWPD\BasicScaffold\Tests\Unit;
 
 use Brain\Monkey\Actions;
+use Brain\Monkey\Filters;
 use Brain\Monkey\Functions;
+use MWPD\BasicScaffold\Exception\FailedToMakeInstance;
 use MWPD\BasicScaffold\Exception\InvalidAsset;
 use MWPD\BasicScaffold\Exception\InvalidConfiguration;
 use MWPD\BasicScaffold\Infrastructure\Asset\AssetLocation;
 use MWPD\BasicScaffold\Infrastructure\Asset\Script;
 use MWPD\BasicScaffold\Infrastructure\Asset\Style;
+use MWPD\BasicScaffold\Infrastructure\Injector\SimpleInjector;
+use MWPD\BasicScaffold\Infrastructure\Service\DebugMode;
 use MWPD\BasicScaffold\Infrastructure\ServiceContainer;
 use MWPD\BasicScaffold\Infrastructure\ServiceContainer\SimpleServiceContainer;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\AdminScreenScriptService;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\AssetRequests;
+use MWPD\BasicScaffold\Tests\Fixture\Asset\BrokenDebugMode;
+use MWPD\BasicScaffold\Tests\Fixture\Asset\EnabledDebugMode;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\ErroringAssetService;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\FailingAssetService;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\FrontEndStyleService;
@@ -31,6 +37,7 @@ use MWPD\BasicScaffold\Tests\Fixture\Asset\LateFooterStyleService;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\NonAssetService;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\RecordingAssets;
 use MWPD\BasicScaffold\Tests\Fixture\Asset\TestAssetPlugin;
+use MWPD\BasicScaffold\Tests\Fixture\DummyInterface;
 use MWPD\BasicScaffold\Tests\Fixture\Service\TestServiceA;
 use RuntimeException;
 use TypeError;
@@ -444,6 +451,71 @@ final class AssetLoadingTest extends TestCase {
 		$this->run_action( 'wp_enqueue_scripts' );
 
 		$this->assertSame( [], $this->assets->handles() );
+	}
+
+	public function test_a_debug_mode_binding_in_the_composition_root_controls_the_asset_error_boundary(): void {
+		$plugin = ( new TestAssetPlugin( [ 'failing' => FailingAssetService::class ], $this->requests, $this->assets ) )
+			->with_bindings( [ DebugMode::class => EnabledDebugMode::class ] );
+		$plugin->register_services();
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'The declarations failed.' );
+
+		$this->run_action( 'wp_enqueue_scripts' );
+	}
+
+	public function test_a_debug_mode_binding_from_the_bindings_filter_controls_the_asset_error_boundary(): void {
+		Filters\expectApplied( 'bindings' )
+			->once()
+			->andReturn( [ DebugMode::class => EnabledDebugMode::class ] );
+
+		$plugin = new TestAssetPlugin(
+			[ 'failing' => FailingAssetService::class ],
+			$this->requests,
+			$this->assets,
+			null,
+			true
+		);
+		$plugin->register_services();
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'The declarations failed.' );
+
+		$this->run_action( 'wp_enqueue_scripts' );
+	}
+
+	public function test_a_debug_mode_delegation_on_a_passed_in_injector_is_honored(): void {
+		$debug_mode = $this->debug_mode( true );
+		$injector   = ( new SimpleInjector() )
+			->delegate( DebugMode::class, static fn(): DebugMode => $debug_mode );
+		$plugin     = new TestAssetPlugin(
+			[ 'failing' => FailingAssetService::class ],
+			$this->requests,
+			$this->assets,
+			null,
+			false,
+			$injector
+		);
+		$plugin->register_services();
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'The declarations failed.' );
+
+		$this->run_action( 'wp_enqueue_scripts' );
+	}
+
+	public function test_a_broken_debug_mode_binding_propagates_instead_of_falling_back_to_wp_debug(): void {
+		$plugin = ( new TestAssetPlugin( [ 'failing' => FailingAssetService::class ], $this->requests, $this->assets ) )
+			->with_bindings( [ DebugMode::class => BrokenDebugMode::class ] );
+		$plugin->register_services();
+
+		try {
+			$this->run_action( 'wp_enqueue_scripts' );
+			$this->fail( 'A broken DebugMode binding must propagate instead of falling back to WordPressDebugMode.' );
+		} catch ( FailedToMakeInstance $exception ) {
+			$this->assertSame( FailedToMakeInstance::UNRESOLVED_INTERFACE, $exception->getCode() );
+			$this->assertStringContainsString( DummyInterface::class, $exception->getMessage() );
+		}
 	}
 
 	public function test_the_admin_hook_suffix_is_normalized(): void {
