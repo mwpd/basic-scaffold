@@ -16,9 +16,12 @@ namespace MWPD\BasicScaffold\Tests\Integration;
 use Brain\Monkey\Functions;
 use MWPD\BasicScaffold\BasicScaffoldPlugin;
 use MWPD\BasicScaffold\Infrastructure\Injector;
+use MWPD\BasicScaffold\Infrastructure\Service\DebugMode;
 use MWPD\BasicScaffold\Infrastructure\ServiceBasedPlugin;
 use MWPD\BasicScaffold\Infrastructure\View\ViewConfiguration;
 use MWPD\BasicScaffold\Infrastructure\ViewFactory;
+use MWPD\BasicScaffold\SampleSubsystem\MainLoop;
+use MWPD\BasicScaffold\SampleSubsystem\PostHeader;
 use MWPD\BasicScaffold\Tests\ViewHelper;
 use ReflectionClass;
 
@@ -76,6 +79,43 @@ final class CompositionRootViewConfigurationTest extends TestCase {
 			'Raw value: <b>Plugin</b>',
 			$factory->create( 'views/test-backend-service' )->render( [ 'plugin' => 'Plugin' ] )
 		);
+	}
+
+	public function test_it_shares_stateless_collaborators_within_a_plugin_instance(): void {
+		$first_injector  = $this->make_injector();
+		$second_injector = $this->make_injector();
+
+		foreach (
+			[
+				ViewFactory::class,
+				ViewConfiguration::class,
+				DebugMode::class,
+				MainLoop::class,
+				PostHeader::class,
+			] as $shared_type
+		) {
+			$first  = $first_injector->make( $shared_type );
+			$second = $first_injector->make( $shared_type );
+			$other  = $second_injector->make( $shared_type );
+
+			$this->assertSame( $first, $second, "{$shared_type} should be shared within one plugin instance." );
+			$this->assertNotSame( $first, $other, "{$shared_type} must not be shared across plugin instances." );
+		}
+	}
+
+	public function test_shared_view_factory_reads_theme_directories_once_across_consumers(): void {
+		Functions\expect( 'get_stylesheet_directory' )->once()->andReturn( ViewHelper::SCOPED_CHILD_THEME_FOLDER );
+		Functions\expect( 'get_template_directory' )->once()->andReturn( ViewHelper::SCOPED_PARENT_THEME_FOLDER );
+
+		$injector      = $this->make_injector();
+		$first_factory = $injector->make( ViewFactory::class );
+		$next_factory  = $injector->make( ViewFactory::class );
+
+		$this->assertInstanceOf( ViewFactory::class, $first_factory );
+		$this->assertSame( $first_factory, $next_factory );
+
+		$first_factory->create( 'views/test-backend-service' );
+		$next_factory->create( 'views/test-loop-service' );
 	}
 
 	/**
