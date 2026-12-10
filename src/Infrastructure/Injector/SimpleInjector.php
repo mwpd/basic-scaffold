@@ -66,6 +66,27 @@ final class SimpleInjector implements Injector {
 	];
 
 	/**
+	 * Cached validated class reflections keyed by declared class name.
+	 *
+	 * @var array<class-string, ReflectionClass<object>>
+	 */
+	private array $class_reflections = [];
+
+	/**
+	 * Cached instantiability flags keyed by declared class name.
+	 *
+	 * @var array<class-string, bool>
+	 */
+	private array $instantiable_classes = [];
+
+	/**
+	 * Cached constructor parameter descriptors keyed by declared class name.
+	 *
+	 * @var array<class-string, array<int, array{dependency: class-string|null, parameter: ReflectionParameter}>>
+	 */
+	private array $constructor_parameters = [];
+
+	/**
 	 * Instantiator to use.
 	 */
 	private Instantiator $instantiator;
@@ -186,13 +207,12 @@ final class SimpleInjector implements Injector {
 		string $interface_or_class,
 		array $arguments = []
 	): object {
-		$injection_chain = $this->resolve(
+		[ $injection_chain, $resolution_path ] = $this->resolve(
 			$injection_chain,
 			$interface_or_class
 		);
 
 		$class_name      = $injection_chain->get_class();
-		$resolution_path = $this->get_resolution_path( $interface_or_class );
 		$shared_instance = $this->find_shared_instance( $resolution_path );
 
 		if ( null !== $shared_instance ) {
@@ -222,31 +242,11 @@ final class SimpleInjector implements Injector {
 	}
 
 	/**
-	 * Get the names a requested interface or class resolves through.
+	 * Find an instance already shared under any name on a resolution path.
 	 *
 	 * Sharing is configured by name, and the name that was shared can be any
 	 * step between what was asked for and the class that gets built: an
 	 * interface, an alias bound to another one, or the class itself.
-	 * resolve() has already rejected cycles, so the walk ends.
-	 *
-	 * @param class-string $interface_or_class Interface or class that was requested.
-	 * @return array<int, class-string> The requested name, every name it is
-	 *                                  bound to in turn, and the class that is
-	 *                                  built, in that order.
-	 */
-	private function get_resolution_path( string $interface_or_class ): array {
-		$path = [ $interface_or_class ];
-
-		while ( \array_key_exists( $interface_or_class, $this->mappings ) ) {
-			$interface_or_class = $this->mappings[ $interface_or_class ];
-			$path[]             = $interface_or_class;
-		}
-
-		return $path;
-	}
-
-	/**
-	 * Find an instance already shared under any name on a resolution path.
 	 *
 	 * @param array<int, class-string> $resolution_path Names the request
 	 *                                                  resolves through.
@@ -281,38 +281,44 @@ final class SimpleInjector implements Injector {
 	}
 
 	/**
-	 * Recursively resolve an interface to the class it should be bound to.
+	 * Resolve an interface or class through configured bindings in a single walk.
 	 *
 	 * @param InjectionChain $injection_chain    Injection chain to track
 	 *                                           resolutions.
 	 * @param class-string   $interface_or_class Interface or class to resolve.
-	 * @return InjectionChain Modified Injection chain.
+	 * @return array{0: InjectionChain, 1: array<int, class-string>} Updated injection chain
+	 *                                                               and every name resolved
+	 *                                                               from requested to final.
 	 * @throws FailedToMakeInstance If a circular reference is detected.
 	 */
 	private function resolve(
 		InjectionChain $injection_chain,
 		string $interface_or_class
-	): InjectionChain {
-		// The chain only holds the ancestry of the current branch, so meeting
-		// a resolution again here means a real cycle, whether through
-		// constructors or through bindings.
-		if ( $injection_chain->has_resolution( $interface_or_class ) ) {
-			throw FailedToMakeInstance::for_circular_reference(
-				$interface_or_class,
-				$injection_chain->get_resolutions()
-			);
+	): array {
+		$path = [];
+
+		while ( true ) {
+			// The chain only holds the ancestry of the current branch, so meeting
+			// a resolution again here means a real cycle, whether through
+			// constructors or through bindings.
+			if ( $injection_chain->has_resolution( $interface_or_class ) ) {
+				throw FailedToMakeInstance::for_circular_reference(
+					$interface_or_class,
+					$injection_chain->get_resolutions()
+				);
+			}
+
+			$injection_chain = $injection_chain->add_resolution( $interface_or_class );
+			$path[]          = $interface_or_class;
+
+			if ( ! \array_key_exists( $interface_or_class, $this->mappings ) ) {
+				break;
+			}
+
+			$interface_or_class = $this->mappings[ $interface_or_class ];
 		}
 
-		$injection_chain = $injection_chain->add_resolution( $interface_or_class );
-
-		if ( \array_key_exists( $interface_or_class, $this->mappings ) ) {
-			return $this->resolve(
-				$injection_chain,
-				$this->mappings[ $interface_or_class ]
-			);
-		}
-
-		return $injection_chain->add_to_chain( $interface_or_class );
+		return [ $injection_chain->add_to_chain( $interface_or_class ), $path ];
 	}
 
 	/**
@@ -324,6 +330,7 @@ final class SimpleInjector implements Injector {
 	 *                                              dependencies for.
 	 * @param array<string, mixed> $arguments       Associative array of directly
 	 *                                              provided arguments.
+	 * @phpstan-param ReflectionClass<object> $reflection
 	 * @return array<string, mixed> Array of dependencies that represent the arguments for the class' constructor.
 	 */
 	private function get_dependencies_for(
@@ -331,12 +338,13 @@ final class SimpleInjector implements Injector {
 		ReflectionClass $reflection,
 		array $arguments = []
 	): array {
-		$constructor = $reflection->getConstructor();
-		$class       = $reflection->getName();
+		$parameters = $this->get_constructor_parameters( $reflection );
 
-		if ( null === $constructor ) {
+		if ( [] === $parameters ) {
 			return [];
 		}
+
+		$class = $reflection->getName();
 
 		/**
 		 * The keys will be preserved in the returned array.
@@ -347,27 +355,93 @@ final class SimpleInjector implements Injector {
 			/**
 			 * Mixed return can only be provided directly from PHP 8.0 onwards.
 			 *
+			 * @param array{dependency: class-string|null, parameter: ReflectionParameter} $descriptor Metadata.
 			 * @return mixed
 			 */
-			fn( ReflectionParameter $parameter ) => $this->resolve_argument(
+			fn( array $descriptor ) => $this->resolve_argument(
 				$injection_chain,
 				$class,
-				$parameter,
+				$descriptor['parameter'],
+				$descriptor['dependency'],
 				$arguments
 			),
-			$constructor->getParameters()
+			$parameters
 		);
+	}
+
+	/**
+	 * Get cached constructor parameter descriptors for a reflected class.
+	 *
+	 * @param ReflectionClass $reflection Reflected class to inspect.
+	 * @phpstan-param ReflectionClass<object> $reflection
+	 * @return array<int, array{dependency: class-string|null, parameter: ReflectionParameter}> Cached descriptors.
+	 */
+	private function get_constructor_parameters( ReflectionClass $reflection ): array {
+		$class_name = $reflection->getName();
+
+		if ( \array_key_exists( $class_name, $this->constructor_parameters ) ) {
+			return $this->constructor_parameters[ $class_name ];
+		}
+
+		$constructor = $reflection->getConstructor();
+
+		if ( null === $constructor ) {
+			$this->constructor_parameters[ $class_name ] = [];
+
+			return [];
+		}
+
+		$descriptors = [];
+
+		foreach ( $constructor->getParameters() as $parameter ) {
+			$type       = $parameter->getType();
+			$dependency = null;
+
+			/*
+			 * Only a single class or interface name can be autowired. Anything
+			 * else is resolved by the parameter's name, through the arguments
+			 * passed to make(), the bound arguments and the default value: no
+			 * type, a builtin type, and a union or intersection type (PHP 8.0 and
+			 * 8.1), which names several types and so no single one to build.
+			 * Checking for ReflectionNamedType, the only type reflection PHP 7.4
+			 * returns, keeps the newer reflection classes out of the code.
+			 */
+			if ( $type instanceof ReflectionNamedType && ! $type->isBuiltin() ) {
+				/**
+				 * A non-builtin named type is a class or interface name.
+				 *
+				 * @var class-string $dependency
+				 */
+				$dependency = $type->getName();
+			}
+
+			$descriptors[] = [
+				'dependency' => $dependency,
+				'parameter'  => $parameter,
+			];
+		}
+
+		$this->constructor_parameters[ $class_name ] = $descriptors;
+
+		return $descriptors;
 	}
 
 	/**
 	 * Ensure that a given reflected class is instantiable.
 	 *
 	 * @param ReflectionClass $reflection Reflected class to check.
+	 * @phpstan-param ReflectionClass<object> $reflection
 	 * @throws FailedToMakeInstance If the interface could not be resolved.
 	 */
 	private function ensure_is_instantiable( ReflectionClass $reflection ): void {
-		if ( ! $reflection->isInstantiable() ) {
-			throw FailedToMakeInstance::for_unresolved_interface( $reflection->getName() );
+		$class_name = $reflection->getName();
+
+		if ( ! \array_key_exists( $class_name, $this->instantiable_classes ) ) {
+			$this->instantiable_classes[ $class_name ] = $reflection->isInstantiable();
+		}
+
+		if ( ! $this->instantiable_classes[ $class_name ] ) {
+			throw FailedToMakeInstance::for_unresolved_interface( $class_name );
 		}
 	}
 
@@ -379,6 +453,9 @@ final class SimpleInjector implements Injector {
 	 * @param class-string         $class_name      Name of the class to
 	 *                                              resolve the arguments for.
 	 * @param ReflectionParameter  $parameter       Parameter to resolve.
+	 * @param class-string|null    $dependency      Single non-builtin class or
+	 *                                              interface type, or null for
+	 *                                              name-based resolution.
 	 * @param array<string, mixed> $arguments       Associative array of
 	 *                                              directly provided
 	 *                                              arguments.
@@ -388,33 +465,16 @@ final class SimpleInjector implements Injector {
 		InjectionChain $injection_chain,
 		string $class_name,
 		ReflectionParameter $parameter,
+		?string $dependency,
 		array $arguments
 	) {
-		$type = $parameter->getType();
-
-		/*
-		 * Only a single class or interface name can be autowired. Anything
-		 * else is resolved by the parameter's name, through the arguments
-		 * passed to make(), the bound arguments and the default value: no
-		 * type, a builtin type, and a union or intersection type (PHP 8.0 and
-		 * 8.1), which names several types and so no single one to build.
-		 * Checking for ReflectionNamedType, the only type reflection PHP 7.4
-		 * returns, keeps the newer reflection classes out of the code.
-		 */
-		if ( ! $type instanceof ReflectionNamedType || $type->isBuiltin() ) {
+		if ( null === $dependency ) {
 			return $this->resolve_argument_by_name(
 				$class_name,
 				$parameter,
 				$arguments
 			);
 		}
-
-		/**
-		 * A non-builtin named type is a class or interface name.
-		 *
-		 * @var class-string $dependency
-		 */
-		$dependency = $type->getName();
 
 		return $this->make_dependency( $injection_chain, $dependency );
 	}
@@ -517,10 +577,14 @@ final class SimpleInjector implements Injector {
 	 * Get the reflection for a class or throw an exception.
 	 *
 	 * @param class-string $class_name Class to get the reflection for.
-	 * @return ReflectionClass Class reflection.
+	 * @return ReflectionClass<object> Class reflection.
 	 * @throws FailedToMakeInstance If the class could not be reflected.
 	 */
 	private function get_class_reflection( string $class_name ): ReflectionClass {
+		if ( \array_key_exists( $class_name, $this->class_reflections ) ) {
+			return $this->class_reflections[ $class_name ];
+		}
+
 		try {
 			$reflection = $this->create_class_reflection( $class_name );
 		} catch ( Throwable $throwable ) {
@@ -531,6 +595,8 @@ final class SimpleInjector implements Injector {
 		if ( $reflection->getName() !== $class_name ) {
 			throw FailedToMakeInstance::for_invalid_reflection( $class_name );
 		}
+
+		$this->class_reflections[ $class_name ] = $reflection;
 
 		return $reflection;
 	}

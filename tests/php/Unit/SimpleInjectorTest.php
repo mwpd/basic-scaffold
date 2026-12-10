@@ -499,6 +499,91 @@ final class SimpleInjectorTest extends TestCase {
 		$this->assertInstanceOf( DummyClass::class, $instance );
 	}
 
+	public function test_it_caches_class_reflection_and_constructor_metadata_across_make_calls(): void {
+		$injector = new SimpleInjector();
+		$first    = $injector->make( DummyClassWithDependency::class );
+
+		$reflections_property = new \ReflectionProperty( SimpleInjector::class, 'class_reflections' );
+		$reflections_property->setAccessible( true );
+		$parameters_property = new \ReflectionProperty( SimpleInjector::class, 'constructor_parameters' );
+		$parameters_property->setAccessible( true );
+
+		/** @var array<class-string, \ReflectionClass<object>> $reflections_after_first */
+		$reflections_after_first = $reflections_property->getValue( $injector );
+		/** @var array<class-string, list<array{dependency: class-string|null, parameter: \ReflectionParameter}>> $parameters_after_first */
+		$parameters_after_first = $parameters_property->getValue( $injector );
+
+		$this->assertArrayHasKey( DummyClassWithDependency::class, $reflections_after_first );
+		$this->assertArrayHasKey( DummyClass::class, $reflections_after_first );
+		$this->assertArrayHasKey( DummyClassWithDependency::class, $parameters_after_first );
+		$this->assertCount( 1, $parameters_after_first[ DummyClassWithDependency::class ] );
+
+		$second = $injector->make( DummyClassWithDependency::class );
+
+		/** @var array<class-string, \ReflectionClass<object>> $reflections_after_second */
+		$reflections_after_second = $reflections_property->getValue( $injector );
+		/** @var array<class-string, list<array{dependency: class-string|null, parameter: \ReflectionParameter}>> $parameters_after_second */
+		$parameters_after_second = $parameters_property->getValue( $injector );
+
+		$this->assertNotSame( $first, $second );
+		$this->assertSame(
+			$reflections_after_first[ DummyClassWithDependency::class ],
+			$reflections_after_second[ DummyClassWithDependency::class ]
+		);
+		$this->assertSame(
+			$reflections_after_first[ DummyClass::class ],
+			$reflections_after_second[ DummyClass::class ]
+		);
+		$this->assertSame(
+			$parameters_after_first[ DummyClassWithDependency::class ][0]['parameter'],
+			$parameters_after_second[ DummyClassWithDependency::class ][0]['parameter']
+		);
+	}
+
+	public function test_caching_preserves_invalid_reflection_and_unresolved_interface_errors(): void {
+		$injector   = new SimpleInjector();
+		$wrong_case = strtolower( DummyClass::class );
+
+		$this->assertInstanceOf( DummyClass::class, $injector->make( DummyClass::class ) );
+
+		// A valid cached entry must never bypass the exact-case reflection check.
+		try {
+			$injector->make( $wrong_case );
+			$this->fail( 'A wrongly cased class name did not throw after valid caching.' );
+		} catch ( FailedToMakeInstance $exception ) {
+			$this->assertSame( FailedToMakeInstance::INVALID_REFLECTION, $exception->getCode() );
+		}
+
+		// Repeated calls for an unbound interface keep throwing UNRESOLVED_INTERFACE.
+		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
+			try {
+				$injector->make( DummyInterface::class );
+				$this->fail( 'An unbound interface did not throw.' );
+			} catch ( FailedToMakeInstance $exception ) {
+				$this->assertSame( FailedToMakeInstance::UNRESOLVED_INTERFACE, $exception->getCode() );
+			}
+		}
+
+		// Binding the interface later still resolves cleanly without stale negative caching.
+		$injector->bind( DummyInterface::class, DummyClassWithDependency::class );
+		$this->assertInstanceOf( DummyClassWithDependency::class, $injector->make( DummyInterface::class ) );
+	}
+
+	public function test_multi_hop_binding_sharing_resolves_in_a_single_walk(): void {
+		$injector = ( new SimpleInjector() )
+			->bind( BindingCycleFrom::class, DummyInterface::class )
+			->bind( DummyInterface::class, DummyClassWithDependency::class )
+			->share( DummyInterface::class );
+
+		$first  = $injector->make( BindingCycleFrom::class );
+		$second = $injector->make( DummyInterface::class );
+		$third  = $injector->make( BindingCycleFrom::class );
+
+		$this->assertInstanceOf( DummyClassWithDependency::class, $first );
+		$this->assertSame( $first, $second );
+		$this->assertSame( $first, $third );
+	}
+
 	/**
 	 * Declare a fixture class whose constructor takes one parameter.
 	 *
