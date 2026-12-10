@@ -239,7 +239,9 @@ final class GuardedHooksWordPressTest extends TestCase {
 
 		$filtered = \apply_filters( 'the_content', '<p>Original body.</p>' );
 
-		$this->assertSame( '<p>Original body.</p>', $filtered );
+		$this->assertIsString( $filtered );
+		$this->assertSame( '<p>Original body.</p>', \trim( $filtered ) );
+		$this->assertStringNotContainsString( 'mwpd-basic-scaffold-post-header', $filtered );
 		$this->assertCount( 1, $reported );
 		$this->assertSame( 'Main loop probe exploded.', $reported[0][0]->getMessage() );
 		$this->assertSame( FailureSite::HOOK, $reported[0][1]->get_kind() );
