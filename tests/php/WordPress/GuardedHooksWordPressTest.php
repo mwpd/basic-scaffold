@@ -233,9 +233,11 @@ final class GuardedHooksWordPressTest extends TestCase {
 			$this->debug_mode( false )
 		);
 
-		$plugin = new BasicScaffoldPlugin( false, null, null, null, null, null, null, $boundary );
+		$plugin = new BasicScaffoldPlugin( true, null, null, null, null, null, null, $boundary );
 		$plugin->register_services();
 		\do_action( 'wp' );
+
+		$this->assertTrue( $plugin->get_container()->has( BasicScaffoldPlugin::SAMPLE_LOOP_SERVICE_ID ) );
 
 		$filtered = \apply_filters( 'the_content', '<p>Original body.</p>' );
 
