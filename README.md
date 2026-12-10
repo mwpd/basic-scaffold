@@ -76,32 +76,69 @@ The reasoning behind all of this is written down in the
 
 1. Create your own repository with **Use this template** on GitHub, or
    `gh repo create my-plugin --template mwpd/basic-scaffold`.
-2. Make it yours. Rename:
+2. Preview the automated rename with the zero-dependency scaffolding script
+   (`scripts/scaffold.php`, runs on plain PHP 7.4+ before `composer install`):
+
+   ```sh
+   php scripts/scaffold.php --namespace="Acme\\MyPlugin" --slug="my-plugin"
+   ```
+
+   Pass `--apply` once the derived identifiers look right (and add
+   `--strip-samples` if you want to remove `src/SampleSubsystem/`, the sample
+   views, sample assets and sample-only tests right away):
+
+   ```sh
+   php scripts/scaffold.php --namespace="Acme\\MyPlugin" --slug="my-plugin" --apply
+   composer install
+   composer verify
+   ```
+
+   Run `php scripts/scaffold.php --help` (or `composer scaffold -- --help`) to
+   see all prefix and header override flags (`--name`, `--package`,
+   `--class-prefix`, `--text-domain`, `--view-override-dir`, `--hook-prefix`,
+   `--service-prefix`, `--snake-prefix`, `--kebab-prefix`, `--short-prefix`,
+   `--rest-prefix`, `--author`, `--author-email`, `--author-uri`,
+   `--plugin-uri`, `--description`).
+
+   If you prefer to rename the template by hand instead of using
+   `scripts/scaffold.php`, update:
    - the plugin header and file name in `basic-scaffold.php`, including the text
-     domain;
-   - the `MWPD\BasicScaffold` namespace in `src/`, `tests/` and the `autoload`
-     sections of `composer.json`, and the package `name`;
-   - the namespaces under `parameters.architecture` in `phpstan.neon.dist`, so
-     the [architecture rules](docs/architecture-rules.md) check your code;
-   - `BasicScaffoldPlugin`, `BasicScaffoldPluginFactory` and
-     `BasicScaffoldException`;
-   - the `HOOK_PREFIX` and `SERVICE_PREFIX` constants in
-     `src/BasicScaffoldPlugin.php`, so your hooks and service identifiers don't
-     clash with other plugins built on this scaffold;
-   - the `VIEW_OVERRIDE_DIRECTORY` constant in the same file, usually to your
-     plugin's slug. Themes override your views in that directory, for example
-     `<theme>/my-plugin/views/settings.php`.
-3. Replace the sample services in `src/SampleSubsystem/` and the views in
-   `views/` with your own, and list your services in
-   `BasicScaffoldPlugin::get_service_classes()`.
+     domain, plus `<file>` / `paths` entries in `phpcs.xml.dist`, `psalm.xml`,
+     `phpstan.neon.dist` and `RepositoryLayout::BOOTSTRAP` in
+     `tests/php/Architecture/RepositoryLayout.php`;
+   - the `MWPD\BasicScaffold` namespace in `src/`, `tests/`, `views/`, the
+     `autoload` and `autoload-dev` sections of `composer.json`, `phpcs.xml.dist`,
+     `tests/php/PHPStan/rules.neon`, and the package `name` in `composer.json`
+     (`scripts/check-bundled-autoloader.php`, `scripts/snapshot-infrastructure-api.php`
+     and `composer-dependency-analyser.php` discover your namespace from
+     `composer.json` automatically);
+   - the namespaces, bootstrap path, composition-root classes and all
+     `prefixedNames` / `prefixedDeclarations` entries under
+     `parameters.architecture` and `universalObjectCratesClasses` in
+     `phpstan.neon.dist`, so the [architecture rules](docs/architecture-rules.md)
+     check your code;
+   - `BasicScaffoldPlugin`, `BasicScaffoldPluginFactory`,
+     `BasicScaffoldUninstallHook` and `BasicScaffoldException`, plus
+     `RepositoryLayout::COMPOSITION_ROOT`;
+   - the `HOOK_PREFIX`, `SERVICE_PREFIX`, `VIEW_OVERRIDE_DIRECTORY`,
+     `REGISTRATION_PANEL_SLUG` and `REGISTRATION_PANEL_TITLE` constants in
+     `src/BasicScaffoldPlugin.php` (themes override views under
+     `<theme>/<VIEW_OVERRIDE_DIRECTORY>/views/`, and scoped view test fixtures
+     under `tests/php/Fixture/views/scoped/` mirror that directory).
+3. If you did not pass `--strip-samples`, replace the sample services in
+   `src/SampleSubsystem/` and the sample views in `views/` (keeping
+   `views/query-monitor-registration.php`) with your own, and list your
+   services in `BasicScaffoldPlugin::get_service_classes()`.
 
 ## Development
 
 ```sh
 composer install
+composer verify   # full bar: bundled autoloader + test + lint
 composer test     # unit, integration and architecture tests
 composer lint     # PHPCS, PHPStan and Psalm, plus the PHPStan rule tests
 composer test:wp  # opt-in smoke tests against real WordPress core (needs WP_CORE_DIR and MySQL)
+composer scaffold -- --help  # preview/apply template renaming into a new plugin
 ```
 
 The architecture rules check that new code follows the

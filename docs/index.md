@@ -19,6 +19,7 @@ composer lint               # phpcs + phpstan (max) + psalm (level 2) + PHPStan 
 composer test:wp            # opt-in smoke tests against real WordPress core + MySQL
 composer check:autoloader   # verify src/ loads via the bundled autoloader alone
 composer api:snapshot       # regenerate tests/php/Architecture/infrastructure-api.txt
+composer scaffold -- --help # rename this template into a new plugin (dry run by default)
 ```
 
 ## Service capabilities
