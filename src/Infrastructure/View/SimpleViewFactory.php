@@ -36,6 +36,15 @@ final class SimpleViewFactory implements Service, ViewFactory {
 	private ?ViewConfiguration $configuration;
 
 	/**
+	 * Prototype views keyed by relative path, cloned on repeat create() calls
+	 * to avoid repeating filesystem lookups and realpath() confinement on the
+	 * same factory instance.
+	 *
+	 * @var array<string, SimpleView>
+	 */
+	private array $views = [];
+
+	/**
 	 * Instantiate a SimpleViewFactory object.
 	 *
 	 * @param ?DebugMode         $debug_mode    Debug mode instance to use, for the factory
@@ -61,8 +70,19 @@ final class SimpleViewFactory implements Service, ViewFactory {
 	 * @throws Throwable If the view could not be created (in debug mode).
 	 */
 	public function create( string $relative_path ): View {
+		if ( isset( $this->views[ $relative_path ] ) ) {
+			return clone $this->views[ $relative_path ];
+		}
+
 		try {
-			return new SimpleView( $relative_path, $this, $this->debug_mode, $this->configuration );
+			$this->views[ $relative_path ] = new SimpleView(
+				$relative_path,
+				$this,
+				$this->debug_mode,
+				$this->configuration
+			);
+
+			return clone $this->views[ $relative_path ];
 		} catch ( Throwable $throwable ) {
 			/*
 			 * A view that cannot be created, for example because its template

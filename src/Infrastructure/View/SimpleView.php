@@ -78,6 +78,20 @@ class SimpleView extends stdClass implements View {
 	private ?Presenter $presenter = null;
 
 	/**
+	 * Lowercased method names owned by SimpleTemplateScope, cached per instance.
+	 *
+	 * @var array<string, int>|null
+	 */
+	private ?array $reserved_scope_methods = null;
+
+	/**
+	 * Resolved presenter method maps keyed by presenter class name, cached per instance.
+	 *
+	 * @var array<class-string, array<string, string>>
+	 */
+	private array $presenter_methods = [];
+
+	/**
 	 * Instantiate a SimpleView object.
 	 *
 	 * @param string             $path          Path to the view file to render,
@@ -197,8 +211,31 @@ class SimpleView extends stdClass implements View {
 			return new SimpleTemplateScope( $this, $escape );
 		}
 
-		$reserved = \array_change_key_case( \array_flip( \get_class_methods( SimpleTemplateScope::class ) ) );
-		$methods  = [];
+		return new SimpleTemplateScope( $this, $escape, $presenter, $this->get_presenter_methods( $presenter ) );
+	}
+
+	/**
+	 * Resolve the methods a presenter's Presenter interfaces expose, caching
+	 * the map per presenter class on this view instance.
+	 *
+	 * @param Presenter $presenter Presenter to inspect.
+	 * @return array<string, string> Map of lowercased method name to declared method name.
+	 * @throws InvalidPresenterMethod If the presenter declares a reserved scope method name.
+	 */
+	private function get_presenter_methods( Presenter $presenter ): array {
+		$class = \get_class( $presenter );
+
+		if ( isset( $this->presenter_methods[ $class ] ) ) {
+			return $this->presenter_methods[ $class ];
+		}
+
+		if ( null === $this->reserved_scope_methods ) {
+			$this->reserved_scope_methods = \array_change_key_case(
+				\array_flip( \get_class_methods( SimpleTemplateScope::class ) )
+			);
+		}
+
+		$methods = [];
 
 		// For an object, class_implements() always returns a list, if an empty
 		// one; its false is for a class name that cannot be loaded.
@@ -210,15 +247,17 @@ class SimpleView extends stdClass implements View {
 			}
 
 			foreach ( \get_class_methods( $interface ) as $method ) {
-				if ( isset( $reserved[ \strtolower( $method ) ] ) ) {
-					throw InvalidPresenterMethod::for_reserved_name( $method, \get_class( $presenter ) );
+				if ( isset( $this->reserved_scope_methods[ \strtolower( $method ) ] ) ) {
+					throw InvalidPresenterMethod::for_reserved_name( $method, $class );
 				}
 
 				$methods[ \strtolower( $method ) ] = $method;
 			}
 		}
 
-		return new SimpleTemplateScope( $this, $escape, $presenter, $methods );
+		$this->presenter_methods[ $class ] = $methods;
+
+		return $methods;
 	}
 
 	/**

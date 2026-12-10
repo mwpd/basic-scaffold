@@ -206,6 +206,46 @@ final class TemplatedViewFactoryTest extends TestCase {
 		$view->render();
 	}
 
+	public function test_repeated_create_returns_distinct_views_and_caches_resolution_per_factory(): void {
+		$temp_dir = \sys_get_temp_dir() . '/mwpd-templated-view-factory-' . \uniqid( '', true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Unit test without WordPress.
+		\mkdir( $temp_dir, 0777, true );
+		$view_file = $temp_dir . '/cached-view.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Unit test without WordPress.
+		\file_put_contents( $view_file, '<p><?= $this->value ?></p>' );
+
+		try {
+			$factory = new TemplatedViewFactory( [ $temp_dir ], $this->debug_mode( true ) );
+			$first   = $factory->create( 'cached-view' );
+			$second  = $factory->create( 'cached-view' );
+
+			$this->assertNotSame( $first, $second );
+			$this->assertSame( '<p>first</p>', $first->render( [ 'value' => 'first' ] ) );
+			$this->assertSame( '<p>second</p>', $second->render( [ 'value' => 'second' ] ) );
+
+			// Remove the template file: the same factory reuses its cached prototype without re-probing disk.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Unit test without WordPress.
+			\unlink( $view_file );
+
+			$third = $factory->create( 'cached-view' );
+			$this->assertNotSame( $first, $third );
+
+			// A fresh factory instance resolves against disk and rejects the missing file (no static cache).
+			$fresh = new TemplatedViewFactory( [ $temp_dir ], $this->debug_mode( true ) );
+			$this->expectException( InvalidPath::class );
+			$fresh->create( 'cached-view' );
+		} finally {
+			// phpcs:disable WordPress.WP.AlternativeFunctions -- Cleaning up unit test temp files without WordPress.
+			if ( \file_exists( $view_file ) ) {
+				\unlink( $view_file );
+			}
+			if ( \is_dir( $temp_dir ) ) {
+				\rmdir( $temp_dir );
+			}
+			// phpcs:enable WordPress.WP.AlternativeFunctions
+		}
+	}
+
 	/**
 	 * Stub the active child and parent theme with the scoped fixtures.
 	 */

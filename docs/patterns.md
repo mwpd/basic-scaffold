@@ -625,7 +625,7 @@ $plugin = new BasicScaffoldPlugin( true, $custom_injector );
 ```
 
 **Proven by:** `src/SampleSubsystem/SampleBackendService.php:66-72` and
-`:109-126`, `src/Infrastructure/View/TemplatedViewFactory.php:39` and `:90-111`,
+`:109-126`, `src/Infrastructure/View/TemplatedViewFactory.php:39` and `:99-131`,
 bound at `src/BasicScaffoldPlugin.php:130`. The injector is made injectable in
 `ServiceBasedPlugin::register_services()` at
 `src/Infrastructure/ServiceBasedPlugin.php:1278-1281`, proven by
@@ -1014,7 +1014,7 @@ public function __construct(
 }
 ```
 
-**Proven by:** `src/Infrastructure/View/SimpleView.php:95-106`, and the
+**Proven by:** `src/Infrastructure/View/SimpleView.php:109-120`, and the
 injector and container defaults of `ServiceBasedPlugin::__construct()`
 (`src/Infrastructure/ServiceBasedPlugin.php:364-406`).
 
@@ -1202,7 +1202,7 @@ try {
 
 **Proven by:** `src/Exception/FailedToFindPost.php:27`, thrown at
 `src/SampleSubsystem/WordPressMainLoop.php:62`,
-`src/Infrastructure/View/SimpleView.php:135-168` and
+`src/Infrastructure/View/SimpleView.php:149-182` and
 `src/Exception/FailedToLoadView.php:39`.
 
 **Rules:** `architecture.noWordPressErrorMechanisms`, `architecture.noFalseOnFailure`,

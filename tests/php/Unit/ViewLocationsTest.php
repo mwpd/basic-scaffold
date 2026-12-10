@@ -55,4 +55,46 @@ final class ViewLocationsTest extends TestCase {
 
 		$locations->confine( ViewHelper::PLUGIN_FOLDER . '/missing-view.php' );
 	}
+
+	public function test_it_caches_canonical_locations_per_instance(): void {
+		$base  = \sys_get_temp_dir() . '/mwpd-view-locations-' . \uniqid( '', true );
+		$dir_a = $base . '/a';
+		$dir_b = $base . '/b';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Unit test without WordPress.
+		\mkdir( $dir_a, 0777, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Unit test without WordPress.
+		\file_put_contents( $dir_a . '/a.php', '<p>A</p>' );
+
+		try {
+			$locations = new ViewLocations( [ $dir_a, $dir_b ] );
+			$this->assertSame( \realpath( $dir_a . '/a.php' ), $locations->confine( $dir_a . '/a.php' ) );
+
+			// Create the second location after the first confine() cached canonical prefixes.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Unit test without WordPress.
+			\mkdir( $dir_b, 0777, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Unit test without WordPress.
+			\file_put_contents( $dir_b . '/b.php', '<p>B</p>' );
+
+			// A fresh instance sees the new location (no static cache).
+			$fresh = new ViewLocations( [ $dir_a, $dir_b ] );
+			$this->assertSame( \realpath( $dir_b . '/b.php' ), $fresh->confine( $dir_b . '/b.php' ) );
+
+			// The original instance keeps its cached canonical prefixes instead of re-running realpath().
+			$this->expectException( InvalidPath::class );
+			$locations->confine( $dir_b . '/b.php' );
+		} finally {
+			// phpcs:disable WordPress.WP.AlternativeFunctions -- Cleaning up unit test temp files without WordPress.
+			foreach ( [ $dir_a . '/a.php', $dir_b . '/b.php' ] as $file ) {
+				if ( \file_exists( $file ) ) {
+					\unlink( $file );
+				}
+			}
+			foreach ( [ $dir_a, $dir_b, $base ] as $dir ) {
+				if ( \is_dir( $dir ) ) {
+					\rmdir( $dir );
+				}
+			}
+			// phpcs:enable WordPress.WP.AlternativeFunctions
+		}
+	}
 }

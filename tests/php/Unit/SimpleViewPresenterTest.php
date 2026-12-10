@@ -231,6 +231,25 @@ final class SimpleViewPresenterTest extends TestCase {
 		$this->assertStringContainsString( '<p>Parent again: Hello, parent!</p>', $result );
 	}
 
+	public function test_repeated_renders_reuse_presenter_methods_and_keep_rejecting_reserved_names(): void {
+		$view = $this->view( 'presenter-view', true );
+
+		$first  = $view->render( [], new FixedGreeting( 'Hello' ) );
+		$second = $view->render( [], new FixedGreeting( 'Hi' ) );
+
+		$this->assertStringContainsString( '<p>Hello, &lt;b&gt;Ada&lt;/b&gt;!</p>', $first );
+		$this->assertStringContainsString( '<p>Hi, &lt;b&gt;Ada&lt;/b&gt;!</p>', $second );
+
+		foreach ( [ 1, 2 ] as $attempt ) {
+			try {
+				$view->render( [], new FixedRawGreeting() );
+				$this->fail( "Attempt {$attempt} with a reserved presenter method should fail." );
+			} catch ( FailedToLoadView $exception ) {
+				$this->assertInstanceOf( InvalidPresenterMethod::class, $exception->getPrevious() );
+			}
+		}
+	}
+
 	/**
 	 * Create a view of a plugin fixture template.
 	 *

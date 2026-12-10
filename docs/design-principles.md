@@ -161,7 +161,7 @@ the built-in implementation as the fallback:
   a custom injector also needs its own factory, because the default factory
   cannot know how to create it.
 - `SimpleView` accepts any `DebugMode` and falls back to `WordPressDebugMode`
-  (`src/Infrastructure/View/SimpleView.php:105`), and so do the view factories,
+  (`src/Infrastructure/View/SimpleView.php:119`), and so do the view factories,
   which hand theirs on to the views they create.
 
 The fallback is the only place the default is named. Callers never have to
@@ -253,7 +253,7 @@ There are exactly two ways to defer part of that tree:
   same category.
 - **Factories**: a factory's whole job is instantiation, and its internals are
   encapsulated, so it may create what it produces with `new`
-  (`src/Infrastructure/View/TemplatedViewFactory.php:96`). Going through the
+  (`src/Infrastructure/View/TemplatedViewFactory.php:109`). Going through the
   injector instead is allowed but not required: the factory is assumed to
   know best how to build its product. The same goes for managing instances:
   `BasicScaffoldPluginFactory` keeps the one plugin instance in a static
@@ -412,10 +412,10 @@ delegation returns an instance of the class it was registered for
 
 **Output is escaped for the context it lands in.** The reverse direction gets
 the same care. Values a view reads as properties are escaped by default
-(`src/Infrastructure/View/SimpleView.php:425-456`), and a template runs in a
+(`src/Infrastructure/View/SimpleView.php:464-495`), and a template runs in a
 scope of its own, so neither a context key named like one of the view's
 properties nor an assignment to `$this` can get around that
-(`src/Infrastructure/View/SimpleView.php:237-257`). A value fetched with
+(`src/Infrastructure/View/SimpleView.php:276-296`). A value fetched with
 `raw()` is the explicit exception, and the template must then escape it for
 where it is printed: HTML text, an attribute, a URL or JavaScript each need
 their own escaping, using WordPress's matching `esc_*` function.
@@ -484,8 +484,8 @@ debug mode, the view factories rethrow the original exception, and
 `SimpleView::render()` throws `FailedToLoadView` with the template's
 exception as its cause. In production, a factory returns an `EmptyView` and a
 failing template renders an empty string, after the view has discarded the
-output buffers the template opened (`src/Infrastructure/View/SimpleView.php:146-168`,
-`src/Infrastructure/View/TemplatedViewFactory.php:90-111`). The samples need no
+output buffers the template opened (`src/Infrastructure/View/SimpleView.php:160-182`,
+`src/Infrastructure/View/TemplatedViewFactory.php:99-131`). The samples need no
 `try`/`catch` around rendering for that reason. Loading assets has the same
 boundary: a failure in a service's `get_assets()` or while enqueueing is
 rethrown unchanged in debug mode, and in production skips that service's
