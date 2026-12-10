@@ -17,9 +17,10 @@ body:
     attributes:
       label: Context
       description: >-
-        What exists today and why it needs to change. Name files and symbols
-        with repo-relative paths (`src/Infrastructure/ServiceBasedPlugin.php:120`)
-        so the reader does not start by searching.
+        What exists today and why it needs to change. Name files and semantic
+        symbols (`ServiceBasedPlugin::register_services()` in
+        `src/Infrastructure/ServiceBasedPlugin.php`) rather than line numbers
+        so citations survive edits.
     validations:
       required: true
 

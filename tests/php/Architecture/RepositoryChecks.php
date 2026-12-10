@@ -63,8 +63,8 @@ final class RepositoryChecks {
 	}
 
 	/**
-	 * Inline code citations point to existing files, lines and plugin symbols
-	 * in the repository.
+	 * Inline code citations use semantic file paths and plugin symbols that
+	 * exist in the repository rather than volatile line numbers.
 	 *
 	 * @return array<string> Problems found.
 	 */
@@ -84,34 +84,72 @@ final class RepositoryChecks {
 			// treating escaped backticks or fenced examples as citations.
 			preg_match_all( '/(?<![\\\\`])(`+)(?!`)(.*?)(?<!`)\1(?!`)/s', $markdown, $spans );
 			foreach ( $spans[2] as $span ) {
-				// A bounded relative path with a known file extension excludes URLs,
-				// absolute paths, parent traversal, host:port and static references.
+				// Reject volatile file:line / file:start-end citations in docs.
 				preg_match_all(
 					'~(?<![\w./:\\\\-])((?:[\w.-]+/)*[\w.-]+\.'
 					. '(?:php|md|txt|json|lock|neon|ya?ml|xml|dist|ini|sh|js|ts|css|html|svg))'
 					. ':([0-9]+)(?:-([0-9]+))?(?![\w:-])~',
 					$span,
-					$citations,
+					$line_citations,
 					PREG_SET_ORDER
 				);
-				foreach ( $citations as $citation ) {
+				foreach ( $line_citations as $citation ) {
 					if ( in_array( '..', explode( '/', $citation[1] ), true ) ) {
 						continue;
 					}
-					$problem = $this->citation_problem(
-						$citation[1],
-						(int) $citation[2],
-						(int) ( $citation[3] ?? $citation[2] )
+					$problems[] = $this->problem(
+						RuleManifest::CITATIONS_RESOLVE,
+						sprintf(
+							'%s cites %s with line numbers. Replace line numbers with a semantic reference'
+							. ' (file path and ClassName::method() or ClassName::CONSTANT), so edits do not'
+							. ' cause citation churn.',
+							$this->layout->relative( $document ),
+							$citation[0]
+						)
 					);
-					if ( $problem !== '' ) {
+				}
+
+				// Reject standalone shorthand :line / :start-end citations in docs.
+				preg_match_all(
+					'~(?:^|[\s,(])(:[0-9]+(?:-[0-9]+)?)(?=$|[\s,.)])~',
+					$span,
+					$shorthand_citations,
+					PREG_SET_ORDER
+				);
+				foreach ( $shorthand_citations as $shorthand ) {
+					$problems[] = $this->problem(
+						RuleManifest::CITATIONS_RESOLVE,
+						sprintf(
+							'%s cites %s with line numbers. Replace line numbers with a semantic reference'
+							. ' (file path and ClassName::method() or ClassName::CONSTANT), so edits do not'
+							. ' cause citation churn.',
+							$this->layout->relative( $document ),
+							$shorthand[1]
+						)
+					);
+				}
+
+				// Verify repo-rooted file paths cited without line numbers exist.
+				preg_match_all(
+					'~(?<![\w./:\\\\<*-])((?:src|tests|views|assets|scripts|docs|\.github|\.agents)/'
+					. '[\w./-]+\.(?:php|md|txt|json|lock|neon|ya?ml|xml|dist|ini|sh|js|ts|css|html|svg))'
+					. '(?![\w.:-])~',
+					$span,
+					$file_citations,
+					PREG_SET_ORDER
+				);
+				foreach ( $file_citations as $file_citation ) {
+					if ( in_array( '..', explode( '/', $file_citation[1] ), true ) ) {
+						continue;
+					}
+					if ( ! is_file( $this->layout->absolute( $file_citation[1] ) ) ) {
 						$problems[] = $this->problem(
 							RuleManifest::CITATIONS_RESOLVE,
 							sprintf(
-								'%s cites %s, but %s Correct the path or line numbers to cite existing lines'
-								. ' in the repository.',
+								'%s cites %s, but the file does not exist. Correct the path to cite an'
+								. ' existing file in the repository.',
 								$this->layout->relative( $document ),
-								$citation[0],
-								$problem
+								$file_citation[1]
 							)
 						);
 					}
@@ -514,34 +552,6 @@ final class RepositoryChecks {
 		}
 
 		return $problems;
-	}
-
-	/**
-	 * Describe the invalid part of a citation, if any.
-	 *
-	 * @param string $path  File relative to the repository root.
-	 * @param int    $start First cited line.
-	 * @param int    $end   Last cited line.
-	 * @return string Problem, or an empty string for a valid citation.
-	 */
-	private function citation_problem( string $path, int $start, int $end ): string {
-		$absolute = $this->layout->absolute( $path );
-		if ( ! is_file( $absolute ) ) {
-			return 'the file does not exist.';
-		}
-		if ( $start < 1 || $end < 1 ) {
-			return 'line numbers start at 1.';
-		}
-		if ( $start > $end ) {
-			return sprintf( 'the range is reversed (%d > %d).', $start, $end );
-		}
-		$contents = (string) file_get_contents( $absolute );
-		$lines    = substr_count( $contents, "\n" ) + ( $contents !== '' && substr( $contents, -1 ) !== "\n" ? 1 : 0 );
-		if ( $end > $lines ) {
-			return sprintf( 'line %d is beyond the end of %s (%d lines).', $end, $path, $lines );
-		}
-
-		return '';
 	}
 
 	/**

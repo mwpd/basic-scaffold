@@ -181,35 +181,33 @@ final class RepositoryStructureTest extends TestCase {
 
 	public function test_it_reports_broken_documentation_citations_with_full_messages(): void {
 		$problems = $this->repository()
-			->write( 'target.txt', "First.\nLast.\n" )
-			->write( 'AGENTS.md', '``src/Missing.php:1``' )
-			->write( 'README.md', '`target.txt:3`' )
+			->write( 'src/Existing.php', $this->php( 'declare( strict_types=1 );' ) )
+			->write( 'AGENTS.md', '``src/Existing.php:1``' )
+			->write( 'README.md', '`src/Missing.php`' )
 			->write(
 				'docs/nested/citations.md',
-				'`src/Missing.php:1` `target.txt:3` `target.txt:2-1` `target.txt:1-3` `target.txt:0`'
+				'`src/Existing.php:1-2` `:10-20` `views/missing.php`'
 			)
 			->checks()
 			->check_citations_resolve();
 
 		$explanation = ' Principle 14: The code teaches, see docs/design-principles.md#14-the-code-teaches.'
 			. ' Rule: docs/architecture-rules.md#architecturecitationsresolve.';
-		$fix         = ' Correct the path or line numbers to cite existing lines in the repository.';
+		$line_fix    = ' Replace line numbers with a semantic reference (file path and ClassName::method() or'
+			. ' ClassName::CONSTANT), so edits do not cause citation churn.';
+		$file_fix    = ' Correct the path to cite an existing file in the repository.';
 		$this->assertSame(
 			[
-				'[architecture.citationsResolve] AGENTS.md cites src/Missing.php:1, but the file'
-					. ' does not exist.' . $fix . $explanation,
-				'[architecture.citationsResolve] README.md cites target.txt:3, but line 3 is beyond'
-					. ' the end of target.txt (2 lines).' . $fix . $explanation,
-				'[architecture.citationsResolve] docs/nested/citations.md cites src/Missing.php:1, but the file'
-					. ' does not exist.' . $fix . $explanation,
-				'[architecture.citationsResolve] docs/nested/citations.md cites target.txt:3, but line 3 is beyond'
-					. ' the end of target.txt (2 lines).' . $fix . $explanation,
-				'[architecture.citationsResolve] docs/nested/citations.md cites target.txt:2-1, but the range is'
-					. ' reversed (2 > 1).' . $fix . $explanation,
-				'[architecture.citationsResolve] docs/nested/citations.md cites target.txt:1-3, but line 3 is beyond'
-					. ' the end of target.txt (2 lines).' . $fix . $explanation,
-				'[architecture.citationsResolve] docs/nested/citations.md cites target.txt:0, but line numbers'
-					. ' start at 1.' . $fix . $explanation,
+				'[architecture.citationsResolve] AGENTS.md cites src/Existing.php:1 with line numbers.'
+					. $line_fix . $explanation,
+				'[architecture.citationsResolve] README.md cites src/Missing.php, but the file does not exist.'
+					. $file_fix . $explanation,
+				'[architecture.citationsResolve] docs/nested/citations.md cites src/Existing.php:1-2 with line numbers.'
+					. $line_fix . $explanation,
+				'[architecture.citationsResolve] docs/nested/citations.md cites :10-20 with line numbers.'
+					. $line_fix . $explanation,
+				'[architecture.citationsResolve] docs/nested/citations.md cites views/missing.php, but the file does'
+					. ' not exist.' . $file_fix . $explanation,
 			],
 			$problems
 		);
@@ -217,25 +215,25 @@ final class RepositoryStructureTest extends TestCase {
 
 	public function test_it_checks_inline_citations_only_in_the_documentation_paths(): void {
 		$problems = $this->repository()
-			->write( 'target.txt', "First.\nLast." )
-			->write( 'AGENTS.md', '`target.txt:1`' )
-			->write( 'README.md', '``target.txt:1-2`` and `target.txt:2`, including the final unterminated line.' )
+			->write( 'src/Target.php', $this->php( 'declare( strict_types=1 );' ) )
+			->write( 'AGENTS.md', '`src/Target.php`' )
+			->write( 'README.md', '``src/Target.php`` in double backticks.' )
 			->write(
 				'docs/citations.md',
 				implode(
 					"\n",
 					[
-						'`target.txt:1, target.txt:2-2` and a multiline `target.txt:1',
-						'target.txt:2` span.',
-						'Outside code: absent.php:999. Escaped backticks: \\`absent.php:999\\`.',
+						'`src/Target.php` and a multiline `src/Target.php',
+						'src/Target.php` span.',
+						'Outside code: src/Absent.php and absent.php:999. Escaped backticks: \\`absent.php:999\\`.',
 						'`https://example.com/absent.php:999` `http://example.com:8080` `localhost:8080`',
 						'`Class::method()` `Class.php::123` `/tmp/absent.php:999` `../absent.php:999`',
-						'`12:34` `label:123` `absent.unknown:123`',
+						'`<theme>/basic-scaffold/views/override.php` `12:34` `label:123` `absent.unknown:123`',
 						'```md',
-						'`absent.php:999`',
+						'`src/Absent.php` `absent.php:999` `:10`',
 						'```',
 						'~~~md',
-						'`absent.php:999`',
+						'`src/Absent.php` `absent.php:999` `:10`',
 						'~~~',
 						'   ```md',
 						'`absent.php:999`',
@@ -248,8 +246,8 @@ final class RepositoryStructureTest extends TestCase {
 					]
 				)
 			)
-			->write( 'other.md', '`absent.php:999`' )
-			->write( 'docs/other.txt', '`absent.php:999`' )
+			->write( 'other.md', '`src/Absent.php` `absent.php:999`' )
+			->write( 'docs/other.txt', '`src/Absent.php` `absent.php:999`' )
 			->checks()
 			->check_citations_resolve();
 

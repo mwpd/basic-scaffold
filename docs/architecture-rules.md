@@ -135,7 +135,7 @@ says which rules enforce each principle, and what stays with review.
 | [11. Lifecycle steps are idempotent](design-principles.md#11-lifecycle-steps-are-idempotent) | `compositionRootContracts` | Plugin registration orchestration (#26); effects outside Brain Monkey |
 | [12. Extension points at a hook](design-principles.md#12-extension-points-run-at-a-hook-never-at-include-time) | `noSideEffectsOnInclude`, `noHooksInConstructor`, `bootstrapContract` | |
 | [13. One plugin, to arbitrary complexity](design-principles.md#13-one-plugin-to-arbitrary-complexity) | `prefixedNames`, `serviceIdsPrefixed` | The value of `VIEW_OVERRIDE_DIRECTORY`; service IDs added by runtime filters |
-| [14. The code teaches](design-principles.md#14-the-code-teaches) | `samplesAreTested`, `testsAreDiscovered`, `citationsResolve`, `docExamplesValid`, `infrastructureApiSnapshot` | Whether comments explain why and cited lines still support the prose |
+| [14. The code teaches](design-principles.md#14-the-code-teaches) | `samplesAreTested`, `testsAreDiscovered`, `citationsResolve`, `docExamplesValid`, `infrastructureApiSnapshot` | Whether comments explain why and cited symbols still support the prose |
 | [Hard rules](../AGENTS.md#hard-rules) | `strictTypes`, `noSuppression`, `suppressionsAreNamed`, `testsAreDiscovered`, `gatesAtStrength`, `everyPathAnalysed`, `infrastructureApiSnapshot` | API compatibility and maintainer rulings on breaking changes |
 
 ## Mistakes the checks catch
@@ -160,7 +160,7 @@ that names the fix. The fixtures and tests listed prove it.
 | A sample class or production view without a test | `samplesAreTested` | `SamplesAreTestedTest::test_it_reports_an_untested_subsystem_class_with_the_fix`, `SamplesAreTestedTest::test_it_reports_an_untested_view_with_the_fix` |
 | A test file outside a test suite | `testsAreDiscovered` | `RepositoryStructureTest::test_it_reports_tests_phpunit_never_runs` |
 | A service calling the plugin factory as a static service locator | `pluginFactoryOnlyAtEdges` | `tests/php/PHPStan/Fixture/PluginFactoryOnlyAtEdges/Service.php` |
-| A documentation citation naming a missing file, an out-of-bounds line, a reversed range or an unknown method/constant on a plugin class | `citationsResolve` | `RepositoryStructureTest::test_it_reports_broken_documentation_citations_with_full_messages`, `test_it_reports_unknown_plugin_symbols_in_documentation` |
+| A documentation citation using volatile line numbers, naming a missing file path, or naming an unknown method/constant on a plugin class | `citationsResolve` | `RepositoryStructureTest::test_it_reports_broken_documentation_citations_with_full_messages`, `test_it_reports_unknown_plugin_symbols_in_documentation` |
 | A fenced PHP example in docs with a syntax error or a `Delayed` class missing `get_registration_priority()` / `DefaultRegistrationPriority` | `docExamplesValid` | `RepositoryStructureTest::test_it_reports_invalid_php_examples_in_documentation` |
 | A service pulling a collaborator or request input from globals | `noGlobalState` | `tests/php/PHPStan/Fixture/NoGlobalState/Service.php` |
 | HTML or a string printed directly by a service | `outputOnlyThroughViews` | `tests/php/PHPStan/Fixture/OutputOnlyThroughViews/Service.php` |
@@ -239,35 +239,38 @@ API does not. Regeneration acknowledges a change, not its compatibility.
 
 **Principle:** [14. The code teaches](design-principles.md#14-the-code-teaches).
 
-**Checks:** repository-relative file citations and plugin-class symbol
-references in inline code spans in `AGENTS.md`, `README.md` and every Markdown
-document below `docs/`. A file citation names a path with a recognizable file
-extension followed by a colon and a line number or line range: the file must
-exist, line numbers start at 1, neither endpoint may exceed the file's line
-count, and ranges cannot run backwards. A symbol reference names
-`ClassName::method()` or `ClassName::CONSTANT`: whenever `ClassName` matches a
-class, interface or trait declared under the repository's PSR-4 roots, that
-method or constant must exist on it (or on a parent class, interface or trait).
+**Checks:** semantic code citations in inline code spans in `AGENTS.md`,
+`README.md` and every Markdown document below `docs/`:
+
+- **No volatile line numbers:** rejects repository-relative `path:line`,
+  `path:start-end`, and shorthand `:line` / `:start-end` citations so routine
+  edits do not cause documentation churn.
+- **Repository file paths exist:** checks every repo-rooted file path
+  (`src/...`, `tests/...`, `views/...`, `assets/...`, `scripts/...`, `docs/...`,
+  `.github/...`, `.agents/...`) and known root configuration/bootstrap file
+  names cited in inline code spans.
+- **Plugin symbols exist:** checks every `ClassName::method()` and
+  `ClassName::CONSTANT` reference whenever `ClassName` matches a class,
+  interface or trait declared under the repository's PSR-4 roots (including
+  inherited and trait members).
+
 Failure messages name the document, citation and problem.
 
 **Allows:** ordinary prose, fenced code blocks, URLs, host-and-port pairs,
 illustrative references to classes outside the repository (such as
-`Services::get()` or `MyPlugin::instance()`), `::class` lookups, absolute paths
-and parent-relative paths. Single- and multiple-backtick inline spans, including
-multiline spans, are checked. This checks file, line and symbol existence;
-whether the cited lines still support the prose stays with review. Citations in
-issue bodies are outside its scope.
+`Services::get()` or `MyPlugin::instance()`), `::class` lookups, placeholder
+paths with angle brackets (such as `<theme>/...`), absolute paths and
+parent-relative paths. Single- and multiple-backtick inline spans, including
+multiline spans, are checked. Citations in issue bodies are outside its scope.
 
 **Configuration:** `RepositoryLayout::DOCUMENTATION` lists individual Markdown
 files and directories to search recursively. The check uses repository paths
 and the repository's PSR-4 roots without depending on the plugin's namespace or
-prefixes. Recognized file extensions are `php`, `md`, `txt`, `json`, `lock`,
-`neon`, `yml`, `yaml`, `xml`, `dist`, `ini`, `sh`, `js`, `ts`, `css`, `html`
-and `svg`.
+prefixes.
 
-**Fix:** correct the path, line numbers or symbol name to cite existing lines
-and members in the repository. Check that those lines also support the
-surrounding explanation.
+**Fix:** replace line-number citations with the file path and a semantic symbol
+(`ClassName::method()` or `ClassName::CONSTANT`), and correct any missing path
+or unknown member name.
 
 ### `architecture.docExamplesValid`
 

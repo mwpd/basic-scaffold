@@ -75,7 +75,7 @@ protected function get_service_classes(): array {
 }
 ```
 
-**Proven by:** `src/BasicScaffoldPlugin.php:82-100` declares the two sample
+**Proven by:** `BasicScaffoldPlugin::get_service_classes()` (`src/BasicScaffoldPlugin.php`) declares the two sample
 services; neither knows about the other.
 
 **Rules:** `architecture.compositionRootContracts` builds every declared
@@ -119,7 +119,7 @@ final class SampleBackendService implements Service, Registerable, Conditional {
 }
 ```
 
-**Proven by:** `src/SampleSubsystem/SampleBackendService.php:66-104`.
+**Proven by:** `SampleBackendService::__construct()` and `SampleBackendService::register()` in `src/SampleSubsystem/SampleBackendService.php`.
 
 **Rules:** `architecture.noHooksInConstructor`,
 `architecture.hooksInLifecycleMethods`, `architecture.constructorsOnlyAssign`.
@@ -146,7 +146,7 @@ public static function is_needed(): bool {
 }
 ```
 
-**Proven by:** `src/SampleSubsystem/SampleBackendService.php:51-58`.
+**Proven by:** `SampleBackendService::is_needed()` in `src/SampleSubsystem/SampleBackendService.php`.
 
 When the answer depends on the query, such as `is_singular()`, also implement
 `Delayed` and wait for `wp` or a later action as shown in
@@ -212,9 +212,9 @@ as soon as they are, at the end of the action they arrive on. The plugin does
 not reject that combination, and does not run an action again to make up for a
 priority that has passed.
 
-**Proven by:** `src/SampleSubsystem/SampleLoopService.php:31-83`, and the
-priority and dependency cases in
-`tests/php/Unit/ServiceBasedPluginTest.php:533-660`.
+**Proven by:** `SampleLoopService::is_needed()` and
+`SampleLoopService::get_registration_action()` (`src/SampleSubsystem/SampleLoopService.php`),
+and the priority and dependency cases in `tests/php/Unit/ServiceBasedPluginTest.php`.
 
 **Rules:** `architecture.noContextChecksInRegister`,
 `architecture.queryContextNeedsDelay`, `architecture.registrationActionKnown`.
@@ -298,11 +298,12 @@ is outdated.
   services still load theirs. A failure in `get_assets()` itself loads none of
   the service's assets, as they are all collected first.
 
-**Proven by:** `src/SampleSubsystem/SampleLoopService.php:130-145` (a style on
-singular views) and `src/SampleSubsystem/SampleBackendService.php:75-93` (a
+**Proven by:** `SampleLoopService::get_assets()` (`src/SampleSubsystem/SampleLoopService.php`, a style on
+singular views) and `SampleBackendService::get_assets()` (`src/SampleSubsystem/SampleBackendService.php`, a
 deferred script on admin screens), the orchestration in
-`src/Infrastructure/ServiceBasedPlugin.php:1925-2131` with its defaults at
-`:2496-2565`, and
+`ServiceBasedPlugin::hook_asset_contexts()` and `ServiceBasedPlugin::dispatch_assets()` with its defaults in
+`ServiceBasedPlugin::get_asset_location()`, `ServiceBasedPlugin::get_version()`, and
+`ServiceBasedPlugin::get_debug_mode()` (`src/Infrastructure/ServiceBasedPlugin.php`), and
 `tests/php/Unit/AssetLoadingTest.php` with `tests/php/Integration/SampleAssetsTest.php`.
 
 **Rules:** `architecture.prefixedNames` checks the handle where a service
@@ -542,7 +543,7 @@ Things to know:
   `SiteRunner`, for example one driven from WP-CLI, is the answer, as shown in
   [I need to set something up when the plugin is activated](#i-need-to-set-something-up-when-the-plugin-is-activated).
 
-**Proven by:** `src/BasicScaffoldUninstallHook.php:36-38`, the cleanup service
+**Proven by:** `BasicScaffoldUninstallHook::uninstall()` (`src/BasicScaffoldUninstallHook.php`), the cleanup service
 in `tests/php/Fixture/Lifecycle/UnconditionalCleanupService.php`, and
 `tests/php/Unit/UninstallLifecycleTest.php` and
 `tests/php/Unit/UninstallBridgeTest.php`.
@@ -624,12 +625,12 @@ plugin constructor instead:
 $plugin = new BasicScaffoldPlugin( true, $custom_injector );
 ```
 
-**Proven by:** `src/SampleSubsystem/SampleBackendService.php:66-72` and
-`:109-126`, `src/Infrastructure/View/TemplatedViewFactory.php:39` and `:99-131`,
-bound at `src/BasicScaffoldPlugin.php:130`. The injector is made injectable in
-`ServiceBasedPlugin::register_services()` at
-`src/Infrastructure/ServiceBasedPlugin.php:1278-1281`, proven by
-`tests/php/Unit/ServiceBasedPluginTest.php:1013-1061`.
+**Proven by:** `SampleBackendService::__construct()` and
+`SampleBackendService::render_notice()` (`src/SampleSubsystem/SampleBackendService.php`),
+`TemplatedViewFactory::create()` (`src/Infrastructure/View/TemplatedViewFactory.php`),
+bound in `BasicScaffoldPlugin::get_bindings()` (`src/BasicScaffoldPlugin.php`). The injector is made injectable in
+`ServiceBasedPlugin::register_services()` (`src/Infrastructure/ServiceBasedPlugin.php`), proven by
+`tests/php/Unit/ServiceBasedPluginTest.php`.
 
 **Rules:** `architecture.newOnlyWhereAllowed`, `architecture.noServiceLocator`;
 `architecture.dependencyDirection` keeps the consumer on the interface.
@@ -668,7 +669,7 @@ builds or receives the gateways it knows. Nothing outside it knows the
 concrete classes.
 
 **Proven by:** no registry in the scaffold yet. `ViewFactory` has the same
-outer shape (`src/Infrastructure/ViewFactory.php:33`): it is injected, takes a
+outer shape (`ViewFactory::create()` in `src/Infrastructure/ViewFactory.php`): it is injected, takes a
 value (a view path) and returns an interface (`View`). It always builds the
 same implementation, though; the path only picks the template file.
 
@@ -736,9 +737,9 @@ protected function get_shared_instances(): array {
 The one exception is the plugin itself, which WordPress needs to reach from
 outside the object graph: see the next section.
 
-**Proven by:** `src/BasicScaffoldPlugin.php:212-229` shares stateless and
+**Proven by:** `BasicScaffoldPlugin::get_shared_instances()` (`src/BasicScaffoldPlugin.php`) shares stateless and
 request-scoped collaborators (`ViewFactory`, `ViewConfiguration`, `DebugMode`,
-`MainLoop`, `PostHeader`); `Injector::share()` (`src/Infrastructure/Injector.php:78`)
+`MainLoop`, `PostHeader`); `Injector::share()` (`src/Infrastructure/Injector.php`)
 is what the plugin calls for each one.
 
 **Rules:** `architecture.noStaticState`.
@@ -784,8 +785,8 @@ plugin is deleted, as
 [I need to clean up when the plugin is uninstalled](#i-need-to-clean-up-when-the-plugin-is-uninstalled)
 shows.
 
-**Proven by:** `basic-scaffold.php:129-151`, `src/BasicScaffoldUninstallHook.php:31-39`,
-and the factory at `src/BasicScaffoldPluginFactory.php:45-63`.
+**Proven by:** `basic-scaffold.php`, `BasicScaffoldUninstallHook::uninstall()` (`src/BasicScaffoldUninstallHook.php`),
+and `BasicScaffoldPluginFactory::create()` (`src/BasicScaffoldPluginFactory.php`).
 
 **Rules:** `architecture.noStaticState` allows static state only in the
 factory. [`architecture.pluginFactoryOnlyAtEdges`](architecture-rules.md#architecturepluginfactoryonlyatedges)
@@ -813,11 +814,11 @@ own:
 - **It hands out more than services.** Next to the registered services, the
   container holds the injector that builds their collaborators, under
   `mwpd.basic_scaffold.injector`
-  (`ServiceBasedPlugin::register_services()`, `src/Infrastructure/ServiceBasedPlugin.php:1296-1299`), so outside code could
+  (`ServiceBasedPlugin::register_services()` in `src/Infrastructure/ServiceBasedPlugin.php`), so outside code could
   call `bind()`, `share()` or `delegate()` on it, which
   `architecture.noServiceLocator` forbids even the plugin's own subsystems.
-- **Whether a service is there depends on the moment.** `get()` throws
-  `InvalidService` (`src/Infrastructure/ServiceContainer/SimpleServiceContainer.php:40-42`)
+- **Whether a service is there depends on the moment.** `SimpleServiceContainer::get()` throws
+  `InvalidService` (`src/Infrastructure/ServiceContainer/SimpleServiceContainer.php`)
   before `plugins_loaded`, for a `Conditional` service that this request does
   not need, and for a `Delayed` service whose action has not fired yet. None
   of that is visible from the identifier.
@@ -846,7 +847,7 @@ own:
 A theme can also change the plugin's markup without any hook: the views
 look in the plugin's own override directory in the child theme, then in the
 parent theme, before the plugin
-(`src/Infrastructure/View/TemplatedViewFactory.php:24-38`).
+(`TemplatedViewFactory` in `src/Infrastructure/View/TemplatedViewFactory.php`).
 
 ```php
 // In another plugin, before plugins_loaded: add a service to this plugin.
@@ -882,9 +883,8 @@ overrides of them, never a theme's other files or another plugin. See
 [I need a template to ask for more than its context](#i-need-a-template-to-ask-for-more-than-its-context).
 
 **Proven by:** the configuration filters in `ServiceBasedPlugin::resolve_services()`
-(`src/Infrastructure/ServiceBasedPlugin.php:1365-1368`) and
-`ServiceBasedPlugin::configure_injector()` (`:2205-2286`), and
-`tests/php/Unit/ServiceBasedPluginTest.php:899-921`, where a filter added
+and `ServiceBasedPlugin::configure_injector()` (`src/Infrastructure/ServiceBasedPlugin.php`),
+and `tests/php/Unit/ServiceBasedPluginTest.php`, where a filter added
 after the plugin was constructed, as a plugin loaded later would add it,
 takes effect at `plugins_loaded`.
 
@@ -974,12 +974,12 @@ Calling a WordPress function inside an implementation detail is still fine
 ([principle 4](design-principles.md#4-solid-at-the-top-wordpress-at-the-edges)).
 The interface is for state a service depends on.
 
-**Proven by:** `src/SampleSubsystem/MainLoop.php:19-49` and
-`src/SampleSubsystem/WordPressMainLoop.php:27-67`, bound at
-`src/BasicScaffoldPlugin.php:155`, and asked at call time in
-`src/SampleSubsystem/SampleLoopService.php:159-177`.
+**Proven by:** `MainLoop` (`src/SampleSubsystem/MainLoop.php`) and
+`WordPressMainLoop` (`src/SampleSubsystem/WordPressMainLoop.php`), bound in
+`BasicScaffoldPlugin::get_bindings()` (`src/BasicScaffoldPlugin.php`), and asked at call time in
+`SampleLoopService::prepend_post_header()` (`src/SampleSubsystem/SampleLoopService.php`).
 `tests/php/Unit/WordPressMainLoopTest.php` covers each state of the loop, and
-`tests/php/Integration/SampleLoopServiceTest.php:53-115` shows the header on
+`tests/php/Integration/SampleLoopServiceTest.php` shows the header on
 the queried post only.
 
 For request input, a boundary adapter reads the superglobals, sanitizes and
@@ -1015,9 +1015,9 @@ public function __construct(
 }
 ```
 
-**Proven by:** `src/Infrastructure/View/SimpleView.php:109-120`, and the
+**Proven by:** `SimpleView::__construct()` (`src/Infrastructure/View/SimpleView.php`), and the
 injector and container defaults of `ServiceBasedPlugin::__construct()`
-(`src/Infrastructure/ServiceBasedPlugin.php:364-406`).
+(`src/Infrastructure/ServiceBasedPlugin.php`).
 
 **Rules:** `architecture.newOnlyWhereAllowed` allows `new` in exactly this
 shape: a nullable parameter typed to an interface the default implements.
@@ -1085,8 +1085,8 @@ $raw_plugin = $this->raw( 'plugin' );
 <p><em>Raw value: <b><?= esc_html( $raw_plugin ) ?></b></em></p>
 ```
 
-**Proven by:** `src/SampleSubsystem/SampleBackendService.php:109-126` and
-`views/test-backend-service.php:5-20`.
+**Proven by:** `SampleBackendService::render_notice()` (`src/SampleSubsystem/SampleBackendService.php`) and
+`views/test-backend-service.php`.
 
 **Rules:** `architecture.outputOnlyThroughViews` requires direct method
 calls on typed `Renderable` or `View` objects when printing from services.
@@ -1143,11 +1143,11 @@ when the template asks.
   through `$this`.
 - Theme overrides call presenter methods by name, so renaming one breaks them.
 
-**Proven by:** `src/SampleSubsystem/PostHeader.php:29-48` and
-`src/SampleSubsystem/QueriedPostHeader.php:25-62`, bound at
-`src/BasicScaffoldPlugin.php:162`, passed at
-`src/SampleSubsystem/SampleLoopService.php:173-174` and called in
-`views/test-loop-service.php:6-18`. `tests/php/Unit/SimpleViewPresenterTest.php`
+**Proven by:** `PostHeader` (`src/SampleSubsystem/PostHeader.php`) and
+`QueriedPostHeader` (`src/SampleSubsystem/QueriedPostHeader.php`), bound in
+`BasicScaffoldPlugin::get_bindings()` (`src/BasicScaffoldPlugin.php`), passed in
+`SampleLoopService::prepend_post_header()` (`src/SampleSubsystem/SampleLoopService.php`) and called in
+`views/test-loop-service.php`. `tests/php/Unit/SimpleViewPresenterTest.php`
 covers results, failures and partials.
 
 **Rules:** PHPStan and Psalm check presenter calls in templates against the
@@ -1201,10 +1201,10 @@ try {
 }
 ```
 
-**Proven by:** `src/Exception/FailedToFindPost.php:27`, thrown at
-`src/SampleSubsystem/WordPressMainLoop.php:62`,
-`src/Infrastructure/View/SimpleView.php:149-182` and
-`src/Exception/FailedToLoadView.php:39`.
+**Proven by:** `FailedToFindPost::for_main_query()` (`src/Exception/FailedToFindPost.php`), thrown in
+`WordPressMainLoop::queried_post()` (`src/SampleSubsystem/WordPressMainLoop.php`),
+`SimpleView::render()` (`src/Infrastructure/View/SimpleView.php`) and
+`FailedToLoadView::from_view_exception()` (`src/Exception/FailedToLoadView.php`).
 
 **Rules:** `architecture.noWordPressErrorMechanisms`, `architecture.noFalseOnFailure`,
 `architecture.throwOnlyPluginExceptions`, `architecture.exceptionShape`,
@@ -1228,7 +1228,7 @@ only loads the autoloader, hooks activation and deactivation, and registers
 the plugin. Even the uninstall callback is not registered there: activation
 stores it, because WordPress keeps it in the database.
 
-**Proven by:** `basic-scaffold.php:76-157`.
+**Proven by:** `basic-scaffold.php`.
 
 **Rules:** `architecture.noSideEffectsOnInclude`;
 `architecture.bootstrapContract` limits the main file's hook API calls to
@@ -1249,9 +1249,10 @@ post type, taxonomy, shortcode, REST namespace, cron hook, admin page slug,
 setting group/name, AJAX action and service identifier with the plugin's
 prefix. Build hook names and service identifiers from the prefix constants.
 Theme overrides of the plugin's views live in a directory of their own,
-named by `VIEW_OVERRIDE_DIRECTORY`: a theme overrides `views/settings.php`
-with `<theme>/basic-scaffold/views/settings.php`, never with its own
-`views/settings.php`.
+named by `BasicScaffoldPlugin::VIEW_OVERRIDE_DIRECTORY`: a theme overrides
+`views/test-backend-service.php` with
+`<theme>/basic-scaffold/views/test-backend-service.php`, never with its own
+bare `views/` folder.
 
 ```php
 protected const HOOK_PREFIX = 'mwpd.basic_scaffold.';
@@ -1266,7 +1267,7 @@ a plugin, usually to its slug. Themes that already override the plugin's
 views move their files into that directory: a file directly in the theme's
 `views/` folder is no longer picked up.
 
-**Proven by:** `src/BasicScaffoldPlugin.php:347-358`, and
+**Proven by:** `BasicScaffoldPlugin::VIEW_OVERRIDE_DIRECTORY` (`src/BasicScaffoldPlugin.php`), and
 `tests/php/Unit/TemplatedViewFactoryTest.php`, which shows that a bare theme
 `views/` file is not selected and that two override directories do not see
 each other's files.
@@ -1320,7 +1321,7 @@ How it works, and what it costs:
   registration (`ObservesRegistration`). The panel says yes only while Query
   Monitor runs and supports the request, which it checks without loading
   anything of Query Monitor
-  (`src/Infrastructure/QueryMonitor/RegistrationPanel.php:240-245`). Otherwise
+  (`RegistrationPanel::query_monitor_runs()` in `src/Infrastructure/QueryMonitor/RegistrationPanel.php`). Otherwise
   the plugin records nothing and creates no log, and the panel is skipped like
   any other `Conditional` service. Query Monitor only tells a Customizer
   preview apart later in the request, so the panel stays off in every request
