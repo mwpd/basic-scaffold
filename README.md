@@ -1,35 +1,50 @@
 # MWPD Basic Plugin Scaffold
 
-A zero-dependency, object-oriented starting point for WordPress plugins, written
-as the companion code to the *Modern WordPress Plugin Development* book.
+An object-oriented starting point for WordPress plugins with zero runtime
+dependencies, built around isolated services, explicit boundaries, and
+automated architecture checks.
 
 ## Why this architecture
 
-WordPress plugins rarely start messy—they grow messy. Every feature has to hook
-in at a different point in the request, under different conditions. Written the
-usual way, each new feature adds more nested `is_admin()` checks, globals, and
-hook tangles that have to account for everything already there. Complexity grows
-faster than the codebase.
+Most WordPress plugins become hard to maintain for the same reason: every
+feature hooks into WordPress at a different point in the request, under
+different conditions. When hooks and conditionals live in shared setup files or
+god classes, each new feature has to work around everything already there.
+Nested `is_admin()` checks, globals, and singletons pile up, and complexity
+grows faster than the codebase.
 
-This scaffold keeps complexity **linear**. Every concern is its own **service**
-that declares, in isolation, where and when it participates in WordPress. The
-plugin infrastructure reads those declarations and orchestrates the lifecycle
-for you. Adding a feature means adding one self-contained service—not threading
-another condition through existing code.
+This scaffold keeps complexity **linear**. Every concern lives in its own
+**service** that declares, in isolation, when and where it runs in the
+WordPress lifecycle. The infrastructure reads those declarations and wires the
+hooks for you. Adding a feature means adding one self-contained service rather
+than threading another condition through existing code.
 
 ![Comparison between a tangled traditional WordPress plugin and the MWPD linear service architecture](docs/images/linear-complexity.jpg)
+
+## Used in production
+
+This architecture powers two of Google's WordPress plugins. Each keeps its own
+adapted copy of the infrastructure, and fixes proven in production flow back
+into this scaffold.
+
+| Plugin | Active installs | Infrastructure |
+| --- | --- | --- |
+| [AMP](https://wordpress.org/plugins/amp/): the official AMP plugin for WordPress | ![AMP active installs](https://img.shields.io/wordpress/plugin/installs/amp) | [`src/Infrastructure`](https://github.com/ampproject/amp-wp/tree/develop/src/Infrastructure) |
+| [Web Stories](https://wordpress.org/plugins/web-stories/): Google's visual storytelling plugin | ![Web Stories active installs](https://img.shields.io/wordpress/plugin/installs/web-stories) | [`includes/Infrastructure`](https://github.com/GoogleForCreators/web-stories-wp/tree/main/includes/Infrastructure) |
 
 ## How services work
 
 Each lifecycle question is a small capability interface in `src/Infrastructure/`.
-A service implements only the ones it needs:
+A service implements only the ones it actually needs:
 
-- **`Conditional`** — run only when `is_needed()` returns `true` for the current request.
-- **`Delayed`** — wait for a specific WordPress action (such as `wp`) and priority.
-- **`HasDependencies`** — wait until required services are registered first.
-- **`Registerable`** — attach actions and filters through the injected `Hooks` collaborator.
-- **`HasAssets`** — declare scripts and styles per context (front end, admin, editor, login).
-- **Lifecycle interfaces** — `Activateable`, `Deactivateable`, and multisite-aware `Site*` / `Network*` interfaces for activation, deactivation, new/deleted sites, and uninstalling.
+- **`Conditional`:** runs only when `is_needed()` returns `true` for the current request.
+- **`Delayed`:** waits for a specific WordPress action (such as `wp`) and priority before registering.
+- **`HasDependencies`:** waits until required services are registered first.
+- **`Registerable`:** attaches actions and filters through the injected `Hooks` collaborator.
+- **`HasAssets`:** declares scripts and styles per context (front end, admin, block editor, login).
+- **Lifecycle interfaces:** `Activateable`, `Deactivateable`, and multisite-aware `Site*` / `Network*` interfaces for activation, deactivation, new or deleted sites, and uninstalling.
+
+Here is what that looks like in practice:
 
 ```php
 final class SampleLoopService implements Service, Registerable, Conditional, Delayed {
@@ -43,11 +58,11 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 	}
 
 	public static function is_needed(): bool {
-		return \is_singular();             // Checked before the service is built
+		return \is_singular();             // Checked before the service is built.
 	}
 
 	public static function get_registration_action(): string {
-		return 'wp';                       // Waits until the main query has run
+		return 'wp';                       // Waits until the main query has run.
 	}
 
 	public function register(): void {
@@ -59,71 +74,71 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 ```
 
 Because `is_needed()` and `get_registration_action()` are static, the plugin
-**decides before it builds**. On a front-end request, admin-only services are
-never even instantiated—each request only pays for the services it actually
-uses. An optional Query Monitor panel (`ObservesRegistration`) can show every
-registered, skipped, and waiting service per request, with zero overhead when
-turned off.
+**decides before it builds**. On a front-end single post request, an admin
+service is never instantiated at all, so a request only pays for the services
+it uses. Need to see why a service ran or did not run? Add the optional Query
+Monitor panel (`ObservesRegistration`); when it is off, registration recording
+stays off too.
 
 ![Request timeline showing an unneeded admin service skipped before instantiation while a delayed frontend service waits for the wp hook](docs/images/decide-before-you-build.jpg)
 
 ## SOLID inside, WordPress at the edges
 
-The scaffold avoids turning WordPress into an unfamiliar framework while still
-keeping your domain code clean, strict, and unit-testable without WordPress:
+Good WordPress architecture does not pretend WordPress is Symfony. This
+scaffold draws a clear line: strict SOLID design at the service and
+infrastructure level, direct WordPress calls behind those interfaces where an
+extra abstraction would only get in the way.
 
-- **One composition root** ([`src/BasicScaffoldPlugin.php`](src/BasicScaffoldPlugin.php))
-  wires services, interface bindings, shared instances, and factories in one
-  place—no singletons, no globals, and no service locators.
-- **Replaceable defaults out of the box (poka-yoke)** — a simple built-in
-  injector, service container, view factory, and hooks wrapper work with zero
-  configuration and can be swapped behind their interfaces in one line.
-- **Safe boundaries** — untrusted WordPress data is validated and typed at
-  entry, and views escape output by default inside an isolated scope with
-  scoped child-theme and parent-theme overrides.
+- **One composition root:** [`src/BasicScaffoldPlugin.php`](src/BasicScaffoldPlugin.php)
+  declares services, interface bindings, shared instances, and factories in one
+  place. Singletons, globals, and service locators hide dependencies; keeping
+  wiring in one file makes the object graph explicit and easy to unit-test
+  without loading WordPress.
+- **Poka-yoke defaults:** the built-in injector, service container, view
+  factory, and hooks wrapper work out of the box with zero setup. Because each
+  sits behind an interface, swapping in a third-party container or custom
+  implementation takes one constructor argument or binding.
+- **Strict boundaries:** WordPress hands over loosely typed data, so inputs are
+  validated and converted to internal types at the edge. On the way out, views
+  escape values by default inside an isolated template scope and support
+  child-theme and parent-theme overrides scoped to the plugin's own directory.
 
 ![Diagram of a clean SOLID core with composition root and replaceable default sockets separated from WordPress by input validation and auto-escaping view boundaries](docs/images/solid-core-and-edges.jpg)
 
-## Built not to take down your site
+## Fault isolation at runtime
 
-Inside the plugin, every failure is a typed SPL exception—never silent `false`
-returns or `WP_Error` leaks. At runtime boundaries (service registration,
-guarded hook callbacks via `Hooks`, asset loading, and views), `ExceptionBoundary`
-applies two clear behaviors:
+Inside the plugin, errors are typed SPL exceptions, never silent `false`
+returns or `WP_Error` objects. Exceptions force failures to be handled rather
+than silently ignored, but they should never reach an end user.
 
-- **`WP_DEBUG` on** — exceptions surface immediately and loudly so developers
-  see the exact failure and cause.
-- **`WP_DEBUG` off** — the failing service, callback, or view is isolated and
-  degrades gracefully (filters return unmodified content; failed views render
-  nothing) so the rest of the site keeps running.
+At runtime boundaries (service registration, hook callbacks registered through
+`Hooks`, asset loading, and view rendering), `ExceptionBoundary` applies two
+modes:
+
+- **`WP_DEBUG` on:** exceptions surface immediately with their original cause
+  so developers catch problems right away.
+- **`WP_DEBUG` off:** the failing service, callback, or view is contained and
+  degrades gracefully (a failing filter returns unmodified content; a broken
+  view renders nothing) so one broken widget does not white-screen the site.
 
 ![Diagram showing an internal exception hitting ExceptionBoundary and splitting into loud failure when WP_DEBUG is on versus isolated graceful degradation keeping the page intact when WP_DEBUG is off](docs/images/exception-boundary.jpg)
 
-## Built for real WordPress production
+## Practical defaults for production
 
-- **Zero runtime dependencies.** Runs on PHP 7.4+ and WordPress 6.0+ alone—no
-  production `composer install` and no build step. Composer is used for
-  development tooling, and the bundled `Autoloader` takes over automatically
-  when `vendor/` is absent.
-- **Single-site and multisite lifecycle.** Scoped, idempotent interfaces cover
-  single-site and network activation/deactivation, new and deleted sites, and
-  uninstall cleanup through a static bridge (`src/BasicScaffoldUninstallHook.php`)
-  rather than a separate `uninstall.php`.
-- **Self-enforcing architecture.** PHPUnit, PHPStan at `max`, Psalm, WordPress
-  Coding Standards, PHPCompatibility, and dedicated architecture rules run in
-  CI. When code breaks a principle, the check explains *what to do instead* and
-  points directly to the recipe in [docs/patterns.md](docs/patterns.md).
-
-## Used in production
-
-The architecture in this scaffold powers two of Google's WordPress plugins. Each
-keeps its own adapted copy of the infrastructure, and fixes proven there flow
-back into this scaffold.
-
-| Plugin | Active installs | Infrastructure |
-| --- | --- | --- |
-| [AMP](https://wordpress.org/plugins/amp/): the official AMP plugin for WordPress | ![AMP active installs](https://img.shields.io/wordpress/plugin/installs/amp) | [`src/Infrastructure`](https://github.com/ampproject/amp-wp/tree/develop/src/Infrastructure) |
-| [Web Stories](https://wordpress.org/plugins/web-stories/): Google's visual storytelling plugin | ![Web Stories active installs](https://img.shields.io/wordpress/plugin/installs/web-stories) | [`includes/Infrastructure`](https://github.com/GoogleForCreators/web-stories-wp/tree/main/includes/Infrastructure) |
+- **Zero runtime dependencies:** PHP 7.4+ and WordPress 6.0+ are all a server
+  needs. Composer is strictly a development tool here, not a deployment
+  requirement. Copy the plugin directory and activate it: when `vendor/` is
+  absent, the bundled `Autoloader` takes over automatically.
+- **Single-site and multisite lifecycle:** activation, deactivation, new or
+  deleted sites, and uninstalling are all idempotent and modeled through scoped
+  interfaces rather than branching on `$network_wide` flags. Uninstalling runs
+  through a static bridge (`src/BasicScaffoldUninstallHook.php`) instead of a
+  standalone `uninstall.php`.
+- **Architecture rules enforced in CI:** PHPUnit, PHPStan at `max`, Psalm,
+  WordPress Coding Standards, PHPCompatibility, and custom architecture rules
+  run on every change. When code breaks a design principle, the check explains
+  what to do instead and points directly to the matching recipe in
+  [docs/patterns.md](docs/patterns.md).
 
 ## Requirements
 
@@ -132,16 +147,17 @@ back into this scaffold.
 
 ## Getting started
 
-1. Create your own repository with **Use this template** on GitHub, or:
+1. Create your own repository with **Use this template** on GitHub, or via the
+   GitHub CLI:
 
    ```sh
    gh repo create my-plugin --template mwpd/basic-scaffold
    ```
 
-2. Preview and apply the automated rename with the zero-dependency scaffolding
-   script (`scripts/scaffold.php`, runs on plain PHP 7.4+ before
-   `composer install`; add `--strip-samples` to remove `src/SampleSubsystem/`,
-   sample views, sample assets, and sample-only tests right away):
+2. Preview and apply the automated rename with `scripts/scaffold.php` (runs on
+   plain PHP 7.4+ before `composer install`; pass `--strip-samples` to also
+   remove `src/SampleSubsystem/`, sample views, sample assets, and sample-only
+   tests):
 
    ```sh
    php scripts/scaffold.php --namespace="Acme\\MyPlugin" --slug="my-plugin"
@@ -157,9 +173,9 @@ back into this scaffold.
    `--rest-prefix`, `--author`, `--author-email`, `--author-uri`,
    `--plugin-uri`, `--description`).
 
-3. If you kept the samples, replace `src/SampleSubsystem/` and the sample views
-   in `views/` (keeping `views/query-monitor-registration.php`) with your own
-   services, and declare them in `BasicScaffoldPlugin::get_service_classes()`.
+3. If you kept the sample code, replace `src/SampleSubsystem/` and the sample
+   views in `views/` (keeping `views/query-monitor-registration.php`) with your
+   own services, and register them in `BasicScaffoldPlugin::get_service_classes()`.
 
 <details>
 <summary>Prefer to rename the template by hand?</summary>
@@ -206,14 +222,14 @@ composer scaffold -- --help   # preview/apply template renaming into a new plugi
 Psalm 5 supports PHP up to 8.3, so run `composer lint` on PHP 8.3.
 `.github/workflows/ci.yml` is the reference environment.
 
-## Documentation & contributing
+## Documentation and contributing
 
-- [Quick-reference index](docs/index.md) — map any need or capability to its file.
-- [Design principles](docs/design-principles.md) — the rationale behind every architectural choice.
-- [Patterns](docs/patterns.md) — copy-ready recipes ("I need to …") that pass every check.
-- [Architecture rules](docs/architecture-rules.md) — every automated check and its fix.
+- [Quick-reference index](docs/index.md): map any need or capability to its file.
+- [Design principles](docs/design-principles.md): the rationale behind every architectural choice.
+- [Patterns](docs/patterns.md): copy-ready recipes ("I need to ...") that pass every check.
+- [Architecture rules](docs/architecture-rules.md): every automated check and its fix.
 - [GitHub issues](https://github.com/mwpd/basic-scaffold/issues),
-  [GitHub process](docs/process/github.md), and [`AGENTS.md`](AGENTS.md) — how
+  [GitHub process](docs/process/github.md), and [`AGENTS.md`](AGENTS.md): how
   work is planned and contributed.
 
 ## License
