@@ -151,6 +151,8 @@ final class RuleManifest {
 
 	public const CITATIONS_RESOLVE = 'architecture.citationsResolve';
 
+	public const DOC_EXAMPLES_VALID = 'architecture.docExamplesValid';
+
 	public const INFRASTRUCTURE_API_SNAPSHOT = 'architecture.infrastructureApiSnapshot';
 
 	/**
@@ -176,6 +178,15 @@ final class RuleManifest {
 			'configuration'    => 'RepositoryLayout::DOCUMENTATION',
 			'checked_by'       => [
 				RepositoryStructureTest::class . '::test_the_documentation_citations_resolve',
+			],
+			'signatures'       => [],
+		],
+		self::DOC_EXAMPLES_VALID                    => [
+			'principle'        => 'Principle 14: The code teaches',
+			'principle_anchor' => '14-the-code-teaches',
+			'configuration'    => 'RepositoryLayout::DOCUMENTATION',
+			'checked_by'       => [
+				RepositoryStructureTest::class . '::test_the_documentation_php_examples_are_valid',
 			],
 			'signatures'       => [],
 		],

@@ -71,8 +71,8 @@ Each lifecycle question a service has to answer is a small interface in
 | Which scripts and styles does it need? | `HasAssets::get_assets()` | Asked at each enqueue action (front end, admin, block editor, login) once the service is registered, and asked at once for the actions that have already run. The plugin loads what it returns through `Assets`, served from the main file's directory with its `Version` header. [Pattern](patterns.md#i-need-to-load-a-script-or-style) |
 | Does it show how the services were registered? | `ObservesRegistration::observes_registration()` | Asked by class before any service is scheduled. If one says yes, the plugin records every registration decision of the request and hands the history to constructors asking for a `RegistrationReport`; otherwise it records nothing. The optional Query Monitor panel is the built-in observer. [Pattern](patterns.md#i-need-to-see-why-a-service-did-not-run) |
 
-The plugin itself only hooks into `plugins_loaded`
-(`src/Infrastructure/ServiceBasedPlugin.php:90`) and the activation and
+The plugin itself only hooks into `plugins_loaded` in `ServiceBasedPlugin::register()`
+(`src/Infrastructure/ServiceBasedPlugin.php:1220-1227`) and the activation and
 deactivation hooks (`basic-scaffold.php:129-151`). On multisite, registration
 also hooks into the creation and deletion of sites when a service needs it,
 and into the four enqueue actions when a service has assets,
@@ -130,9 +130,9 @@ In the code:
   (`src/Infrastructure/Injector/SimpleInjector.php:28`), and `ServiceContainer`
   by `SimpleServiceContainer`
   (`src/Infrastructure/ServiceContainer/SimpleServiceContainer.php:29`).
-- `ServiceBasedPlugin` accepts both through its constructor and only falls back
-  to the simple versions when none is passed
-  (`src/Infrastructure/ServiceBasedPlugin.php:270-302`). Swapping in an adapter
+- `ServiceBasedPlugin` accepts both through `ServiceBasedPlugin::__construct()`
+  and only falls back to the simple versions when none is passed
+  (`src/Infrastructure/ServiceBasedPlugin.php:364-406`). Swapping in an adapter
   for a full-featured container changes one constructor call, not the plugin.
 - `ViewFactory` is bound to `TemplatedViewFactory` in the composition root
   (`src/BasicScaffoldPlugin.php:130`) and can be rebound the same way.
@@ -151,9 +151,9 @@ configuration at all, and replacing it is just a matter of passing your own.
 The pattern is an optional constructor parameter typed to the interface, with
 the built-in implementation as the fallback:
 
-- `ServiceBasedPlugin` accepts any `Injector` and `ServiceContainer`, and falls
-  back to `SimpleInjector` and `SimpleServiceContainer`
-  (`src/Infrastructure/ServiceBasedPlugin.php:270-302`). The code calls this a
+- `ServiceBasedPlugin::__construct()` accepts any `Injector` and `ServiceContainer`,
+  and falls back to `SimpleInjector` and `SimpleServiceContainer`
+  (`src/Infrastructure/ServiceBasedPlugin.php:364-406`). The code calls this a
   poka-yoke: a design that makes the easy path also the correct one. The
   `SiteRunner` that visits the sites of a network and the `InjectorFactory`
   behind the scoped lifecycle graphs work the same way, with
@@ -237,7 +237,7 @@ There are exactly two ways to defer part of that tree:
 - **Lazy instantiation**, for performance or to break a circular dependency.
   A service that does not need to hook into WordPress is stored as a
   `LazilyInstantiatedService` and only built when first retrieved
-  (`src/Infrastructure/ServiceBasedPlugin.php:1646-1650`). `Conditional` and
+  (`ServiceBasedPlugin::instantiate_service()`, `src/Infrastructure/ServiceBasedPlugin.php:2160-2164`). `Conditional` and
   `Delayed` services are not built at all until they are needed.
 - **On-demand instantiation through the injector**, when an object can only be
   created later or is needed once per use. Such objects are still produced by
@@ -278,7 +278,7 @@ locator. It depends on which side of the graph's edge the code is on:
 
 - **Inside the graph**, a class receives what it needs through its
   constructor. When it needs an object later or once per use, it receives a
-  factory, or the injector (`src/Infrastructure/ServiceBasedPlugin.php:1168-1171`),
+  factory, or the injector (`ServiceBasedPlugin::register_services()`, `src/Infrastructure/ServiceBasedPlugin.php:1278-1281`),
   and calls only `make()` on it. When it has to
   choose between implementations at runtime, it receives a typed registry for
   that one concept. It never looks a service up in the container.
@@ -308,7 +308,7 @@ shows the hooks.
 Concrete classes are `final`. Variation happens through interfaces and
 injected collaborators, not through inheritance. Only classes deliberately
 designed as a base are open: `ServiceBasedPlugin` is abstract so the
-composition root can extend it (`src/Infrastructure/ServiceBasedPlugin.php:39`),
+composition root can extend it (`src/Infrastructure/ServiceBasedPlugin.php:54`),
 and `SimpleView` is the base that `TemplatedView` builds on
 (`src/Infrastructure/View/SimpleView.php:39`). Every other class in `src/` is
 `final`, and new classes follow suit unless they are designed for extension
@@ -402,11 +402,11 @@ In the code: the service list passes through a filter that any plugin can
 hook, so `ServiceBasedPlugin` checks that it is an array, and that each entry
 has a string identifier and names an existing class implementing `Service`,
 before using it. It throws `InvalidConfiguration` or `InvalidService` on
-anything unexpected (`src/Infrastructure/ServiceBasedPlugin.php:1250-1282`).
+anything unexpected (`ServiceBasedPlugin::normalize_services()`, `src/Infrastructure/ServiceBasedPlugin.php:1385-1417`).
 Bindings, arguments, shared instances and delegations receive the same
 treatment after their filters, raising `InvalidConfiguration`, `InvalidService`
 or `InvalidArgument`. A binding must point to a subtype of what it binds,
-whenever both can be loaded (`:1812-1818`), and the injector checks that a
+whenever both can be loaded (`ServiceBasedPlugin::parse_bindings()`, `:2329-2332`), and the injector checks that a
 delegation returns an instance of the class it was registered for
 (`src/Infrastructure/Injector/SimpleInjector.php:518-527`).
 
@@ -534,8 +534,8 @@ than once, in every site and network they reach.
 WordPress can reach the same step through more than one path: activation, for
 example, registers the services itself because `plugins_loaded` has already
 fired in that request. So the plugin skips registration when it has already
-happened (`src/Infrastructure/ServiceBasedPlugin.php:1144-1146`), and never
-registers the same service twice (`src/Infrastructure/ServiceBasedPlugin.php:1602-1604`).
+happened (`ServiceBasedPlugin::register_services()`, `src/Infrastructure/ServiceBasedPlugin.php:1254-1259`), and never
+registers the same service twice (`ServiceBasedPlugin::maybe_register_service()`, `src/Infrastructure/ServiceBasedPlugin.php:1783-1791`).
 A step that runs a second time must leave the plugin exactly as the first run
 did. The scoped lifecycle steps rely on it most: a network activation or an
 uninstall that failed part-way is retried by running it again, over the sites
@@ -549,9 +549,9 @@ plugin file is being included. At include time, plugins loaded after this one
 have had no chance to add their callbacks, so an extension point that runs
 then only works for code that happens to load earlier. So the plugin applies
 its filters during registration at `plugins_loaded`: the `services` filter
-(`src/Infrastructure/ServiceBasedPlugin.php:1230-1233`), and the injector
-filters, because the injector is configured there and not in the constructor
-(`src/Infrastructure/ServiceBasedPlugin.php:1158`).
+in `ServiceBasedPlugin::resolve_services()` (`src/Infrastructure/ServiceBasedPlugin.php:1365-1368`), and the injector
+filters, because the injector is configured in `ServiceBasedPlugin::register_services()` and not in the constructor
+(`src/Infrastructure/ServiceBasedPlugin.php:1268`).
 
 ## 13. One plugin, to arbitrary complexity
 

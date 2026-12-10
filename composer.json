@@ -52,7 +52,7 @@
         "test:unit": "phpunit --testsuite=unit",
         "test:integration": "phpunit --testsuite=integration",
         "test:architecture": "phpunit --testsuite=architecture",
-        "test:phpstan-rules": "phpunit --testsuite=phpstan-rules",
+        "test:phpstan-rules": "@php -d memory_limit=512M vendor/bin/phpunit --testsuite=phpstan-rules",
         "test:wp": "phpunit --testsuite=wp-integration --bootstrap=tests/wordpress/bootstrap.php",
         "phpstan": "phpstan analyze --memory-limit=1G",
         "psalm": "psalm",
@@ -66,6 +66,11 @@
             "@phpcs",
             "@analyze",
             "@test:phpstan-rules"
+        ],
+        "verify": [
+            "@check:autoloader",
+            "@test",
+            "@lint"
         ]
     },
     "config": {

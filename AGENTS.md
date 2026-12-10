@@ -14,10 +14,14 @@ material.
 | --- | --- |
 | `basic-scaffold.php` | Bootstrap: plugin header, autoloading, kicks off the composition root. |
 | `src/BasicScaffoldPlugin.php` | Composition root: services, injector bindings, prefixes. |
-| `src/Infrastructure/` | What generated plugins build on: service container, injector, views, autoloader. |
+| `src/BasicScaffoldPluginFactory.php` | Edge factory keeping the single plugin instance for WordPress callbacks. |
+| `src/BasicScaffoldUninstallHook.php` | Static uninstall bridge stored by activation and called by WordPress on delete. |
+| `src/Infrastructure/` | What generated plugins build on: service container, injector, views, assets, lifecycle, registration log, autoloader. |
 | `src/Exception/` | The scaffold's exception types. |
 | `src/SampleSubsystem/`, `views/` | Example services and templates that a generated plugin replaces, apart from `views/query-monitor-registration.php`, the template of the optional Query Monitor panel in `src/Infrastructure/QueryMonitor/`. |
 | `assets/` | The sample services' stylesheet and script, shipped as they are, without a build step. |
+| `scripts/` | Verification and maintenance scripts (`check-bundled-autoloader.php`, `snapshot-infrastructure-api.php`). |
+| `docs/` | [Quick-reference index](docs/index.md), design principles, patterns, architecture rules, and GitHub process. |
 | `tests/php/Unit`, `tests/php/Integration` | PHPUnit suites. Both use Brain Monkey; neither needs a WordPress install. |
 | `tests/php/WordPress`, `tests/wordpress/` | Opt-in `wp-integration` smoke suite running against real WordPress core via `wp-phpunit`. |
 | `tests/php/Fixture/` | Test doubles and view fixtures. |
@@ -27,12 +31,20 @@ material.
 
 ```sh
 composer install
+composer verify             # full non-WordPress bar: check:autoloader + test + lint
 composer test               # unit + integration + architecture
+composer test:architecture  # only the architecture test suite
+composer test:phpstan-rules # only the PHPStan rule tests
 composer test:wp            # opt-in smoke tests against real WordPress core (WP_CORE_DIR + MySQL; WP_MULTISITE=1 for multisite)
 composer lint               # phpcs, phpstan (level max), psalm (level 2), PHPStan rule tests
 composer phpcs:fix          # auto-fix coding standards
-vendor/bin/rector --dry-run # rule sets up to PHP 7.4, code quality, style
+composer check:autoloader   # verify every src/ declaration loads through the bundled autoloader alone
+composer api:snapshot       # regenerate tests/php/Architecture/infrastructure-api.txt after API review
 ```
+
+Rector (`vendor/bin/rector --dry-run`) is installed for PHP 7.4 upgrades, code
+quality and style, but currently needs a Rector 2 configuration migration (#115)
+before it runs cleanly.
 
 The architecture rules are part of both: PHPStan rules in `composer lint`, the
 `architecture` test suite in `composer test`. Every failure says what to do
@@ -41,13 +53,15 @@ rules and how to add one.
 
 Psalm 5 runs on PHP 8.3 at most, and `composer.lock` was resolved for PHP 8.
 CI (`.github/workflows/ci.yml`) is the reference environment: lint on 8.3,
-tests on 7.4 and 8.3.
+tests on 7.4 and 8.3, bundled autoloader on 7.4 without `vendor/`, and
+`wp-integration` on 8.3 (single-site and multisite).
 
 ## Design principles
 
-Every technical decision is measured against
-[docs/design-principles.md](docs/design-principles.md). Read it before
-choosing between approaches.
+Start with the [quick-reference index](docs/index.md) to map a capability,
+pattern or architecture rule directly to its file and section. Every technical
+decision is measured against [docs/design-principles.md](docs/design-principles.md).
+Read it before choosing between approaches.
 
 **Look up the need before the workaround.** When you are about to reach for
 something the principles rule out (a service locator, a singleton, a global,
@@ -58,10 +72,12 @@ pattern shows the scaffold's way, with code that passes the checks.
 **The core idea: complexity grows linearly.** Every concern is its own
 service, and each service decides in isolation where and when it acts in the
 WordPress lifecycle, by implementing small capability interfaces
-(`Conditional`, `Delayed`, `HasDependencies`, `Registerable`, `Activateable`,
-`Deactivateable`, and the site- and network-scoped lifecycle interfaces such as
-`SiteActivateable` and `SiteUninstallable`). The infrastructure works out when
-to trigger what. New
+(`Conditional`, `Delayed`, `HasDependencies`, `Registerable`, `HasAssets`,
+`ObservesRegistration`, `Activateable`, `Deactivateable`, and the site- and
+network-scoped lifecycle interfaces `SiteActivateable`, `NetworkActivateable`,
+`SiteDeactivateable`, `NetworkDeactivateable`, `SiteInitializable`,
+`SiteUninitializable`, `SiteUninstallable`, `NetworkUninstallable`). The
+infrastructure works out when to trigger what. New
 logic is one more service, never one more condition threaded through the
 others. A lifecycle point no interface covers gets a new interface, not a
 conditional inside a service.

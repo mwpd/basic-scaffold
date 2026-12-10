@@ -13,12 +13,17 @@ declare( strict_types=1 );
 
 namespace MWPD\BasicScaffold\Tests\Architecture;
 
+use PhpParser\Error as PhpParserError;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\Interface_;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
@@ -29,6 +34,17 @@ use ReflectionClass;
  * Each check returns one message per problem it finds, in the same three
  * parts as every architecture failure: what is wrong and where, what to do
  * instead, and why.
+ *
+ * @phpstan-type SymbolEntry array{
+ *     fqcn: string,
+ *     parents: list<string>,
+ *     methods: list<string>,
+ *     constants: list<string>
+ * }
+ * @phpstan-type SymbolIndex array{
+ *     by_fqcn: array<string, SymbolEntry>,
+ *     by_short: array<string, list<string>>
+ * }
  */
 final class RepositoryChecks {
 
@@ -47,12 +63,14 @@ final class RepositoryChecks {
 	}
 
 	/**
-	 * Inline code citations point to existing files and lines in the repository.
+	 * Inline code citations point to existing files, lines and plugin symbols
+	 * in the repository.
 	 *
 	 * @return array<string> Problems found.
 	 */
 	public function check_citations_resolve(): array {
-		$problems = [];
+		$problems     = [];
+		$symbol_index = $this->build_symbol_index();
 		foreach ( $this->layout->get_documentation_files() as $document ) {
 			// Fences can be indented by up to three spaces and closed by a
 			// longer delimiter of the same kind. An unclosed fence runs to EOF.
@@ -98,7 +116,401 @@ final class RepositoryChecks {
 						);
 					}
 				}
+
+				preg_match_all(
+					'~(?<![\w\\\\])(\\\\?[A-Z][A-Za-z0-9_\\\\]*)::'
+					. '(?:([A-Za-z_][A-Za-z0-9_]*)\s*\(|([A-Z][A-Z0-9_]+)(?![A-Za-z0-9_(]))~',
+					$span,
+					$symbols,
+					PREG_SET_ORDER
+				);
+				foreach ( $symbols as $symbol ) {
+					$class_ref    = ltrim( $symbol[1], '\\' );
+					$method_match = $symbol[2] ?? '';
+					$is_method    = '' !== $method_match;
+					$member       = $is_method ? $method_match : ( $symbol[3] ?? '' );
+					$problem      = $this->symbol_problem( $class_ref, $member, $is_method, $symbol_index );
+					if ( '' !== $problem ) {
+						$problems[] = $this->problem(
+							RuleManifest::CITATIONS_RESOLVE,
+							sprintf(
+								'%s cites %s::%s%s, but %s Update the symbol name in the documentation or'
+								. ' restore the missing member.',
+								$this->layout->relative( $document ),
+								$class_ref,
+								$member,
+								$is_method ? '()' : '',
+								$problem
+							)
+						);
+					}
+				}
 			}
+		}
+
+		return $problems;
+	}
+
+	/**
+	 * Fenced PHP code examples in documentation parse cleanly and satisfy
+	 * required capability contracts such as Delayed.
+	 *
+	 * @return array<string> Problems found.
+	 */
+	public function check_doc_examples(): array {
+		$problems = [];
+		$parser   = ( new ParserFactory() )->createForNewestSupportedVersion();
+		$finder   = new NodeFinder();
+
+		foreach ( $this->layout->get_documentation_files() as $document ) {
+			$contents = (string) file_get_contents( $document );
+			$relative = $this->layout->relative( $document );
+
+			preg_match_all(
+				'/^ {0,3}(`{3,}|~{3,})[ \t]*php\b[^\n]*\n(.*?)^ {0,3}\1[ \t\r]*$/ms',
+				$contents,
+				$matches,
+				PREG_OFFSET_CAPTURE
+			);
+
+			foreach ( $matches[2] as $match ) {
+				$code        = $match[0];
+				$line        = substr_count( substr( $contents, 0, $match[1] ), "\n" ) + 1;
+				$parse_error = '';
+				$nodes       = $this->parse_doc_php_snippet( $code, $parser, $parse_error );
+
+				if ( null === $nodes ) {
+					$problems[] = $this->problem(
+						RuleManifest::DOC_EXAMPLES_VALID,
+						sprintf(
+							'%s:%d has a fenced php example that is not valid PHP (%s).'
+							. ' Fix the syntax so readers can copy the example without errors.',
+							$relative,
+							$line,
+							$parse_error
+						)
+					);
+					continue;
+				}
+
+				foreach ( $finder->findInstanceOf( $nodes, Class_::class ) as $class ) {
+					assert( $class instanceof Class_ );
+					if ( null === $class->name || '_DocExample_' === $class->name->toString()
+						|| $class->isAbstract() ) {
+						continue;
+					}
+
+					$problems = array_merge(
+						$problems,
+						$this->check_doc_example_class( $class, $relative, $line )
+					);
+				}
+			}
+		}
+
+		return $problems;
+	}
+
+	/**
+	 * Describe why a documented Class::member reference is invalid, if at all.
+	 *
+	 * References to classes not declared under the repository's PSR-4 roots
+	 * (such as WordPress or illustrative example classes) are ignored.
+	 *
+	 * @param string      $class_ref    Referenced short or qualified class name.
+	 * @param string      $member       Referenced method or constant name.
+	 * @param bool        $is_method    Whether the reference is a method call.
+	 * @param SymbolIndex $symbol_index Indexed repository declarations.
+	 * @return string Problem, or an empty string when valid or external.
+	 */
+	private function symbol_problem(
+		string $class_ref,
+		string $member,
+		bool $is_method,
+		array $symbol_index
+	): string {
+		$targets = $this->resolve_symbol_targets( $class_ref, $symbol_index );
+		if ( [] === $targets ) {
+			return '';
+		}
+
+		foreach ( $targets as $fqcn ) {
+			if ( $this->class_has_symbol( $fqcn, $member, $is_method, $symbol_index, [] ) ) {
+				return '';
+			}
+		}
+
+		$kind = $is_method ? 'method ' . $member . '()' : 'constant ' . $member;
+
+		return sprintf( '%s does not exist on %s.', $kind, implode( ' or ', $targets ) );
+	}
+
+	/**
+	 * Resolve a documented class reference to matching repository FQCNs.
+	 *
+	 * @param string      $class_ref    Short or qualified class name.
+	 * @param SymbolIndex $symbol_index Indexed repository declarations.
+	 * @return list<string> Matching FQCNs, or empty if not declared in the repository.
+	 */
+	private function resolve_symbol_targets( string $class_ref, array $symbol_index ): array {
+		$lower = strtolower( $class_ref );
+		if ( false !== strpos( $class_ref, '\\' ) ) {
+			if ( isset( $symbol_index['by_fqcn'][ $lower ] ) ) {
+				return [ $symbol_index['by_fqcn'][ $lower ]['fqcn'] ];
+			}
+
+			return [];
+		}
+
+		return $symbol_index['by_short'][ $lower ] ?? [];
+	}
+
+	/**
+	 * Check whether a repository class/interface/trait declares or inherits a symbol.
+	 *
+	 * @param string        $fqcn         Fully qualified class name.
+	 * @param string        $member       Method or constant name.
+	 * @param bool          $is_method    Whether to check methods (true) or constants (false).
+	 * @param SymbolIndex   $symbol_index Indexed repository declarations.
+	 * @param array<string> $visited      Lowercased FQCNs already visited.
+	 * @return bool Whether the member exists.
+	 */
+	private function class_has_symbol(
+		string $fqcn,
+		string $member,
+		bool $is_method,
+		array $symbol_index,
+		array $visited
+	): bool {
+		$key = strtolower( $fqcn );
+		if ( in_array( $key, $visited, true ) ) {
+			return false;
+		}
+		$visited[] = $key;
+
+		$entry = $symbol_index['by_fqcn'][ $key ] ?? null;
+		if ( null === $entry ) {
+			if ( class_exists( $fqcn ) || interface_exists( $fqcn ) || trait_exists( $fqcn ) ) {
+				$reflection = new ReflectionClass( $fqcn );
+
+				return $is_method ? $reflection->hasMethod( $member ) : $reflection->hasConstant( $member );
+			}
+
+			return false;
+		}
+
+		if ( $is_method ) {
+			if ( in_array( strtolower( $member ), $entry['methods'], true ) ) {
+				return true;
+			}
+		} elseif ( in_array( $member, $entry['constants'], true ) ) {
+			return true;
+		}
+
+		foreach ( $entry['parents'] as $parent ) {
+			if ( $this->class_has_symbol( $parent, $member, $is_method, $symbol_index, $visited ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Index classes, interfaces and traits declared under the PSR-4 roots.
+	 *
+	 * Parses files with php-parser instead of autoloading them so the check
+	 * works identically on temporary test repositories.
+	 *
+	 * @return SymbolIndex Indexed declarations.
+	 */
+	private function build_symbol_index(): array {
+		$parser   = ( new ParserFactory() )->createForNewestSupportedVersion();
+		$finder   = new NodeFinder();
+		$by_fqcn  = [];
+		$by_short = [];
+
+		foreach ( $this->layout->get_class_root_files() as $path ) {
+			if ( $this->layout->is_view_template( $path ) || $this->layout->is_rule_fixture( $path ) ) {
+				continue;
+			}
+
+			try {
+				$parsed = $parser->parse( (string) file_get_contents( $path ) );
+			} catch ( PhpParserError $error ) {
+				continue;
+			}
+
+			if ( null === $parsed ) {
+				continue;
+			}
+
+			$traverser = new NodeTraverser();
+			$traverser->addVisitor( new NameResolver() );
+			$nodes = $traverser->traverse( $parsed );
+
+			foreach ( $finder->findInstanceOf( $nodes, ClassLike::class ) as $declaration ) {
+				assert( $declaration instanceof ClassLike );
+				if ( null === $declaration->name ) {
+					continue;
+				}
+
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- AST property.
+				$namespaced_name = $declaration->namespacedName;
+				$fqcn            = null !== $namespaced_name
+					? $namespaced_name->toString()
+					: $declaration->name->toString();
+				$short           = $declaration->name->toString();
+				$parents         = [];
+
+				if ( $declaration instanceof Class_ ) {
+					if ( null !== $declaration->extends ) {
+						$parents[] = $declaration->extends->toString();
+					}
+					foreach ( $declaration->implements as $interface ) {
+						$parents[] = $interface->toString();
+					}
+				} elseif ( $declaration instanceof Interface_ ) {
+					foreach ( $declaration->extends as $interface ) {
+						$parents[] = $interface->toString();
+					}
+				}
+
+				foreach ( $declaration->getTraitUses() as $trait_use ) {
+					foreach ( $trait_use->traits as $trait ) {
+						$parents[] = $trait->toString();
+					}
+				}
+
+				$methods = [];
+				foreach ( $declaration->getMethods() as $method ) {
+					$methods[] = strtolower( $method->name->toString() );
+				}
+
+				$constants = [];
+				foreach ( $declaration->getConstants() as $class_const ) {
+					foreach ( $class_const->consts as $const ) {
+						$constants[] = $const->name->toString();
+					}
+				}
+
+				$by_fqcn[ strtolower( $fqcn ) ]     = [
+					'fqcn'      => $fqcn,
+					'parents'   => $parents,
+					'methods'   => $methods,
+					'constants' => $constants,
+				];
+				$by_short[ strtolower( $short ) ][] = $fqcn;
+			}
+		}
+
+		return [
+			'by_fqcn'  => $by_fqcn,
+			'by_short' => $by_short,
+		];
+	}
+
+	/**
+	 * Parse a fenced PHP example, supporting scripts, class-member snippets
+	 * and array-entry snippets as well as teaching ellipsis placeholders.
+	 *
+	 * @param string $code        Raw snippet inside the fence.
+	 * @param Parser $parser      PHP-Parser instance.
+	 * @param string $parse_error Receives the parser error if parsing fails.
+	 * @return array<\PhpParser\Node\Stmt>|null Parsed AST statements, or null on syntax error.
+	 */
+	private function parse_doc_php_snippet( string $code, Parser $parser, string &$parse_error ): ?array {
+		$parse_error = '';
+		$normalized  = str_replace(
+			[ '/* … */', '// …' ],
+			[ '/* ... */', '// ...' ],
+			$code
+		);
+		$normalized  = str_replace( '…', '/* ... */', $normalized );
+		$trimmed     = ltrim( $normalized );
+		$has_tag     = 0 === strpos( $trimmed, '<?php' ) || 0 === strpos( $trimmed, '<?=' );
+
+		$candidates = $has_tag
+			? [ $normalized ]
+			: [
+				"<?php\n" . $normalized,
+				"<?php\nclass _DocExample_ {\n" . $normalized . "\n}\n",
+				"<?php\nreturn [\n" . $normalized . "\n];\n",
+			];
+
+		foreach ( $candidates as $index => $candidate ) {
+			try {
+				$nodes = $parser->parse( $candidate );
+				if ( null !== $nodes ) {
+					return $nodes;
+				}
+			} catch ( PhpParserError $error ) {
+				if ( 0 === $index ) {
+					$parse_error = $error->getMessage();
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Validate capability contracts on a concrete class declared in a doc example.
+	 *
+	 * @param Class_ $declaration Parsed class declaration.
+	 * @param string $relative    Repository-relative path of the Markdown file.
+	 * @param int    $line        Starting line of the fenced block.
+	 * @return array<string> Problems found.
+	 */
+	private function check_doc_example_class( Class_ $declaration, string $relative, int $line ): array {
+		$problems   = [];
+		$implements = array_map(
+			static fn( Name $implemented_interface ): string => $implemented_interface->getLast(),
+			$declaration->implements
+		);
+
+		if ( ! in_array( 'Delayed', $implements, true ) ) {
+			return [];
+		}
+
+		$class_name = null !== $declaration->name ? $declaration->name->toString() : 'anonymous';
+		$methods    = array_map(
+			static fn( $method ): string => strtolower( $method->name->toString() ),
+			$declaration->getMethods()
+		);
+		$traits     = [];
+		foreach ( $declaration->getTraitUses() as $trait_use ) {
+			foreach ( $trait_use->traits as $trait ) {
+				$traits[] = $trait->getLast();
+			}
+		}
+
+		if ( ! in_array( 'get_registration_action', $methods, true ) ) {
+			$problems[] = $this->problem(
+				RuleManifest::DOC_EXAMPLES_VALID,
+				sprintf(
+					'%s:%d declares %s implementing Delayed without get_registration_action().'
+					. ' Declare get_registration_action() so the example satisfies Delayed.',
+					$relative,
+					$line,
+					$class_name
+				)
+			);
+		}
+
+		if ( ! in_array( 'get_registration_priority', $methods, true )
+			&& ! in_array( 'DefaultRegistrationPriority', $traits, true ) ) {
+			$problems[] = $this->problem(
+				RuleManifest::DOC_EXAMPLES_VALID,
+				sprintf(
+					'%s:%d declares %s implementing Delayed without get_registration_priority() or'
+					. ' DefaultRegistrationPriority. Add use DefaultRegistrationPriority; or declare'
+					. ' get_registration_priority() so the example satisfies Delayed.',
+					$relative,
+					$line,
+					$class_name
+				)
+			);
 		}
 
 		return $problems;
