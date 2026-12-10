@@ -15,7 +15,6 @@ namespace MWPD\BasicScaffold\Infrastructure\View;
 
 use MWPD\BasicScaffold\Infrastructure\Presenter;
 use MWPD\BasicScaffold\Infrastructure\View;
-use stdClass;
 
 /**
  * A view that renders nothing.
@@ -25,10 +24,8 @@ use stdClass;
  * missing. Failing to create a view then has the same outcome as failing to
  * render one: the view's place on the page stays empty, and the rest of the
  * page keeps working. In debug mode, the factories throw instead.
- *
- * This extends stdClass because the View interface requires it.
  */
-final class EmptyView extends stdClass implements View {
+final class EmptyView implements View {
 
 	/**
 	 * Render the view, which produces no output.
