@@ -28,11 +28,6 @@ parameters:
         - tests/php/Fixture/BootstrapContract
         # Stand-ins for WordPress classes, which the WordPress stubs declare.
         - tests/php/Fixture/WordPress
-    ignoreErrors:
-        # Ignore errors related to ReflectionClass subtype, see https://github.com/phpstan/phpstan/issues/4078
-        - '#SimpleInjector::get_dependencies_for\(\) has parameter \$reflection with generic class ReflectionClass but does not specify its types#'
-        - '#SimpleInjector::ensure_is_instantiable\(\) has parameter \$reflection with generic class ReflectionClass but does not specify its types#'
-        - '#SimpleInjector::get_class_reflection\(\) return type with generic class ReflectionClass does not specify its types#'
 
     # Settings for the architecture rules (tests/php/PHPStan/rules.neon), see
     # docs/architecture-rules.md. Rename the namespaces together with the
