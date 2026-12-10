@@ -181,6 +181,9 @@ parameters:
                 - MWPD\BasicScaffold\Infrastructure\Asset\Script
                 - MWPD\BasicScaffold\Infrastructure\Asset\Style
                 - MWPD\BasicScaffold\Infrastructure\Failure\FailureSite
+                # Per-entry invokable wrapper created by GuardedHooks so each
+                # wrapped callback keeps a stable WordPress hook identity.
+                - MWPD\BasicScaffold\Infrastructure\Hook\GuardedCallback
                 # A read-only wrapper around the registration log, like the
                 # lazy service wrapper above.
                 - MWPD\BasicScaffold\Infrastructure\Registration\ReadOnlyRegistrationReport
@@ -188,11 +191,15 @@ parameters:
                 - DateInterval
                 - ArrayIterator
                 - SplObjectStorage
+                - ReflectionFunction
         constructorsOnlyAssign:
             # Reviewed Class::__construct exceptions to storing dependencies
             # only (design principle 7). Explain each allowance beside it.
             allowed: []
         hooks:
+            # The boundary interface feature subsystems inject to add, query
+            # and remove WordPress hook callbacks (design principle 10).
+            boundary: MWPD\BasicScaffold\Infrastructure\Hooks
             # The methods a feature service adds and removes hooks in, with
             # the interface each belongs to (design principle 7).
             lifecycleMethods:
@@ -359,10 +366,17 @@ parameters:
                     - MWPD\BasicScaffold\Infrastructure\Asset\Style::file
                     - MWPD\BasicScaffold\Infrastructure\Asset\Style::inline
                     - MWPD\BasicScaffold\Infrastructure\Asset\Script::file
+                # Guarded hook registrations check AJAX action names where a
+                # service registers them.
+                ajax:
+                    - MWPD\BasicScaffold\Infrastructure\Hooks::add_action
             forwarders:
                 # Registers and enqueues the handles declared above.
                 assets:
                     - MWPD\BasicScaffold\Infrastructure\Asset\WordPressAssets
+                # Passes hook names checked at Hooks::add_action() on to WordPress.
+                ajax:
+                    - MWPD\BasicScaffold\Infrastructure\Hook\GuardedHooks
                 # Fires the plugin's prefixed failure_contained diagnostic action.
                 hooks:
                     - MWPD\BasicScaffold\Infrastructure\Failure\WordPressExceptionBoundary

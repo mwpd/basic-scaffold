@@ -20,6 +20,8 @@ use MWPD\BasicScaffold\SampleSubsystem\SampleBackendService;
 use MWPD\BasicScaffold\SampleSubsystem\SampleLoopService;
 use MWPD\BasicScaffold\SampleSubsystem\WordPressMainLoop;
 use MWPD\BasicScaffold\Infrastructure\{
+	Hook\GuardedHooks,
+	Hooks,
 	QueryMonitor\CollectorFactory,
 	QueryMonitor\OutputFactory,
 	QueryMonitor\RegistrationCollectorFactory,
@@ -126,6 +128,15 @@ final class BasicScaffoldPlugin extends ServiceBasedPlugin {
 	 */
 	protected function get_bindings(): array {
 		return [
+
+			/*
+			 * Services register WordPress actions and filters through Hooks so
+			 * every callback runs inside the plugin's runtime exception boundary.
+			 * GuardedHooks receives the shared ExceptionBoundary delegated by
+			 * ServiceBasedPlugin.
+			 */
+			Hooks::class            => GuardedHooks::class,
+
 			// Map the ViewFactory interface to a concrete implementation.
 			ViewFactory::class      => TemplatedViewFactory::class,
 
@@ -211,6 +222,12 @@ final class BasicScaffoldPlugin extends ServiceBasedPlugin {
 	 */
 	protected function get_shared_instances(): array {
 		return [
+
+			/*
+			 * Share Hooks across the plugin so remove_*() and has_*() always
+			 * find the wrapper registered by add_*().
+			 */
+			Hooks::class,
 
 			/*
 			 * Share stateless and request-scoped collaborators so every service

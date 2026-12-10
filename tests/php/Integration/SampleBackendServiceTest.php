@@ -8,6 +8,9 @@ use Brain\Monkey\Functions;
 use MWPD\BasicScaffold\BasicScaffoldPlugin;
 use MWPD\BasicScaffold\Exception\FailedToLoadView;
 use MWPD\BasicScaffold\Exception\InvalidPath;
+use MWPD\BasicScaffold\Infrastructure\Hook\GuardedHooks;
+use MWPD\BasicScaffold\Infrastructure\Hooks;
+use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\View\TemplatedViewFactory;
 use MWPD\BasicScaffold\Infrastructure\View\ViewConfiguration;
 use MWPD\BasicScaffold\SampleSubsystem\SampleBackendService;
@@ -63,7 +66,12 @@ final class SampleBackendServiceTest extends TestCase {
 
 		$service = $plugin->get_container()->get( BasicScaffoldPlugin::SAMPLE_BACKEND_SERVICE_ID );
 		$this->assertInstanceOf( SampleBackendService::class, $service );
-		$this->assertNotFalse( has_action( 'admin_notices', [ $service, 'render_notice' ] ) );
+
+		$injector = $plugin->get_container()->get( 'mwpd.basic_scaffold.injector' );
+		$this->assertInstanceOf( Injector::class, $injector );
+		$hooks = $injector->make( Hooks::class );
+		$this->assertInstanceOf( Hooks::class, $hooks );
+		$this->assertSame( 10, $hooks->has_action( 'admin_notices', [ $service, 'render_notice' ] ) );
 
 		$this->expectOutputRegex( '~Hello World!.*<b>MWPD Boilerplate</b>.*Raw value: <b>MWPD Boilerplate</b>~s' );
 		$service->render_notice();
@@ -85,7 +93,10 @@ final class SampleBackendServiceTest extends TestCase {
 	 * @dataProvider failing_templates
 	 */
 	public function test_a_failing_notice_renders_nothing_in_production( string $location ): void {
-		$service = new SampleBackendService( new TemplatedViewFactory( [ $location ], $this->debug_mode( false ) ) );
+		$service = new SampleBackendService(
+			new TemplatedViewFactory( [ $location ], $this->debug_mode( false ) ),
+			new GuardedHooks()
+		);
 
 		$this->expectOutputString( '' );
 		$service->render_notice();
@@ -100,7 +111,10 @@ final class SampleBackendServiceTest extends TestCase {
 		string $location,
 		string $expected
 	): void {
-		$service = new SampleBackendService( new TemplatedViewFactory( [ $location ], $this->debug_mode( true ) ) );
+		$service = new SampleBackendService(
+			new TemplatedViewFactory( [ $location ], $this->debug_mode( true ) ),
+			new GuardedHooks()
+		);
 
 		try {
 			$service->render_notice();

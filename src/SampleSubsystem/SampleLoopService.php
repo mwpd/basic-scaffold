@@ -20,6 +20,7 @@ use MWPD\BasicScaffold\Infrastructure\{
 	DefaultRegistrationPriority,
 	Delayed,
 	HasAssets,
+	Hooks,
 	Registerable,
 	Service,
 	ViewFactory
@@ -59,6 +60,11 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 	private PostHeader $post_header;
 
 	/**
+	 * WordPress hooks collaborator.
+	 */
+	private Hooks $hooks;
+
+	/**
 	 * Check whether the conditional service is currently needed.
 	 *
 	 * @return bool Whether the conditional service is needed.
@@ -91,8 +97,14 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 	 *                                  rendered.
 	 * @param PostHeader  $post_header  Presenter the header template asks
 	 *                                  about the post.
+	 * @param Hooks       $hooks        WordPress hooks collaborator.
 	 */
-	public function __construct( ViewFactory $view_factory, MainLoop $main_loop, PostHeader $post_header ) {
+	public function __construct(
+		ViewFactory $view_factory,
+		MainLoop $main_loop,
+		PostHeader $post_header,
+		Hooks $hooks
+	) {
 		/*
 		 * We request a view factory from the injector so that we can create a
 		 * new view to be rendered when we want to show our sample notice.
@@ -113,6 +125,12 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 		 * this presenter and no other.
 		 */
 		$this->post_header = $post_header;
+
+		/*
+		 * Hooks wraps our filter callback in the plugin's runtime exception
+		 * boundary so a failure in production returns the unmodified content.
+		 */
+		$this->hooks = $hooks;
 	}
 
 	/**
@@ -120,10 +138,11 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 	 */
 	public function register(): void {
 		/*
-		 * The register method now hooks our actual sample functionality into
-		 * the WordPress execution flow.
+		 * The register method hooks our actual sample functionality into the
+		 * WordPress execution flow through Hooks, so callback failures stay
+		 * inside the plugin's runtime exception boundary.
 		 */
-		\add_filter( 'the_content', [ $this, 'prepend_post_header' ] );
+		$this->hooks->add_filter( 'the_content', [ $this, 'prepend_post_header' ] );
 	}
 
 	/**
@@ -165,10 +184,11 @@ final class SampleLoopService implements Service, Registerable, Conditional, Del
 		 * As we already have an instance of the view factory available, it is
 		 * now easy to create a new view and render it.
 		 *
-		 * If the view fails, debug mode (WP_DEBUG) surfaces the exception. In
-		 * production, the header renders as an empty string, so the filter
-		 * still returns the post content, just without the header. As in
-		 * SampleBackendService, this covers failures of the view only.
+		 * If the view fails, debug mode (WP_DEBUG) surfaces the exception and
+		 * production renders an empty string so the filter still returns the
+		 * post content. Any other exception inside this callback is likewise
+		 * contained by Hooks, falling back to the unmodified $content in
+		 * production.
 		 */
 		$post_header = $this->view_factory->create( 'views/test-loop-service' )
 											->render( [], $this->post_header );
