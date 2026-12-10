@@ -12,13 +12,21 @@ use MWPD\BasicScaffold\Tests\Fixture\Injector\BindingCycleTo;
 use MWPD\BasicScaffold\Tests\Fixture\Injector\CycleEnd;
 use MWPD\BasicScaffold\Tests\Fixture\Injector\CycleStart;
 use MWPD\BasicScaffold\Tests\Fixture\Injector\DiamondTop;
+use MWPD\BasicScaffold\Tests\Fixture\Injector\OptionalAbstractConsumer;
+use MWPD\BasicScaffold\Tests\Fixture\Injector\OptionalConcreteConsumer;
+use MWPD\BasicScaffold\Tests\Fixture\Injector\OptionalInterfaceConsumer;
+use MWPD\BasicScaffold\Tests\Fixture\Injector\RequiredInterfaceConsumer;
 use MWPD\BasicScaffold\Tests\Fixture\Injector\SharedLeaf;
+use MWPD\BasicScaffold\Tests\Fixture\Injector\ThrowingDummyImplementation;
 use MWPD\BasicScaffold\Tests\Fixture\Injector\TwoOfTheSameBoundDependency;
 use MWPD\BasicScaffold\Tests\Fixture\Injector\TwoOfTheSameDependency;
+use MWPD\BasicScaffold\Tests\ViewHelper;
 use MWPD\BasicScaffold\Exception\FailedToMakeInstance;
 use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\Injector\SimpleInjector;
 use MWPD\BasicScaffold\Infrastructure\Instantiator;
+use MWPD\BasicScaffold\Infrastructure\View\TemplatedViewFactory;
+use RuntimeException;
 use stdClass;
 use PHPUnit\Framework\MockObject\MockObject;
 final class SimpleInjectorTest extends TestCase {
@@ -582,6 +590,205 @@ final class SimpleInjectorTest extends TestCase {
 		$this->assertInstanceOf( DummyClassWithDependency::class, $first );
 		$this->assertSame( $first, $second );
 		$this->assertSame( $first, $third );
+	}
+
+	public function test_it_uses_declared_default_for_an_unconfigured_optional_interface(): void {
+		$direct   = new OptionalInterfaceConsumer();
+		$injected = ( new SimpleInjector() )->make( OptionalInterfaceConsumer::class );
+
+		$this->assertInstanceOf( OptionalInterfaceConsumer::class, $injected );
+		$this->assertNull( $direct->dependency );
+		$this->assertNull( $injected->dependency );
+
+		// Real poka-yoke infrastructure consumer: TemplatedViewFactory needs no
+		// DebugMode binding when using its built-in WordPressDebugMode default.
+		$factory = ( new SimpleInjector() )->make(
+			TemplatedViewFactory::class,
+			[
+				'locations'     => [ ViewHelper::PLUGIN_FOLDER ],
+				'configuration' => null,
+			]
+		);
+
+		$this->assertInstanceOf( TemplatedViewFactory::class, $factory );
+	}
+
+	public function test_it_uses_declared_default_for_an_unconfigured_optional_abstract_class(): void {
+		$injected = ( new SimpleInjector() )->make( OptionalAbstractConsumer::class );
+
+		$this->assertInstanceOf( OptionalAbstractConsumer::class, $injected );
+		$this->assertNull( $injected->collaborator );
+	}
+
+	public function test_it_throws_for_an_unconfigured_required_interface(): void {
+		$this->expectException( FailedToMakeInstance::class );
+		$this->expectExceptionCode( FailedToMakeInstance::UNRESOLVED_INTERFACE );
+
+		( new SimpleInjector() )->make( RequiredInterfaceConsumer::class );
+	}
+
+	public function test_configured_binding_delegation_and_sharing_take_precedence_over_optional_default(): void {
+		$bound = ( new SimpleInjector() )
+			->bind( DummyInterface::class, DummyClassWithDependency::class )
+			->make( OptionalInterfaceConsumer::class );
+		$this->assertInstanceOf( OptionalInterfaceConsumer::class, $bound );
+		$this->assertInstanceOf( DummyClassWithDependency::class, $bound->dependency );
+
+		$delegated_instance = new DummyClassWithDependency( new DummyClass() );
+		$delegated          = ( new SimpleInjector() )
+			->delegate( DummyInterface::class, static fn(): DummyInterface => $delegated_instance )
+			->make( OptionalInterfaceConsumer::class );
+		$this->assertInstanceOf( OptionalInterfaceConsumer::class, $delegated );
+		$this->assertSame( $delegated_instance, $delegated->dependency );
+
+		$shared_injector = ( new SimpleInjector() )
+			->bind( DummyInterface::class, DummyClassWithDependency::class )
+			->share( DummyInterface::class );
+		$first           = $shared_injector->make( OptionalInterfaceConsumer::class );
+		$second          = $shared_injector->make( OptionalInterfaceConsumer::class );
+		$this->assertInstanceOf( OptionalInterfaceConsumer::class, $first );
+		$this->assertInstanceOf( OptionalInterfaceConsumer::class, $second );
+		$this->assertInstanceOf( DummyClassWithDependency::class, $first->dependency );
+		$this->assertSame( $first->dependency, $second->dependency );
+	}
+
+	public function test_it_propagates_failure_from_a_configured_optional_interface_without_falling_back(): void {
+		// 1. Bound concrete implementation throws in its constructor.
+		try {
+			( new SimpleInjector() )
+				->bind( DummyInterface::class, ThrowingDummyImplementation::class )
+				->make( OptionalInterfaceConsumer::class );
+			$this->fail( 'A failing bound collaborator must not fall back to the parameter default.' );
+		} catch ( RuntimeException $exception ) {
+			$this->assertSame( 'Configured collaborator failed.', $exception->getMessage() );
+		}
+
+		// 2. Bound to another unbound interface.
+		try {
+			( new SimpleInjector() )
+				->bind( DummyInterface::class, BindingCycleTo::class )
+				->make( OptionalInterfaceConsumer::class );
+			$this->fail( 'A binding to an unbound interface must not fall back to the parameter default.' );
+		} catch ( FailedToMakeInstance $exception ) {
+			$this->assertSame( FailedToMakeInstance::UNRESOLVED_INTERFACE, $exception->getCode() );
+			$this->assertStringContainsString( BindingCycleTo::class, $exception->getMessage() );
+		}
+
+		// 3. Configured delegate returns an invalid value.
+		try {
+			( new SimpleInjector() )
+				->delegate( DummyInterface::class, static fn(): stdClass => new stdClass() )
+				->make( OptionalInterfaceConsumer::class );
+			$this->fail( 'An invalid delegate must not fall back to the parameter default.' );
+		} catch ( FailedToMakeInstance $exception ) {
+			$this->assertSame( FailedToMakeInstance::INVALID_DELEGATE, $exception->getCode() );
+		}
+
+		// 4. Shared without binding or delegate is broken configuration, not unconfigured.
+		try {
+			( new SimpleInjector() )
+				->share( DummyInterface::class )
+				->make( OptionalInterfaceConsumer::class );
+			$this->fail( 'Sharing an unbound interface must not silently fall back to null.' );
+		} catch ( FailedToMakeInstance $exception ) {
+			$this->assertSame( FailedToMakeInstance::UNRESOLVED_INTERFACE, $exception->getCode() );
+		}
+	}
+
+	public function test_it_autowires_unconfigured_optional_concrete_parameters_unless_overridden(): void {
+		$injector  = new SimpleInjector();
+		$autowired = $injector->make( OptionalConcreteConsumer::class );
+		$explicit  = $injector->make( OptionalConcreteConsumer::class, [ 'dependency' => null ] );
+
+		$this->assertInstanceOf( OptionalConcreteConsumer::class, $autowired );
+		$this->assertInstanceOf( DummyClass::class, $autowired->dependency );
+		$this->assertInstanceOf( OptionalConcreteConsumer::class, $explicit );
+		$this->assertNull( $explicit->dependency );
+	}
+
+	public function test_direct_arguments_and_bind_argument_override_typed_collaborators(): void {
+		$custom_dummy = new DummyClass();
+		$with_direct  = ( new SimpleInjector() )->make(
+			DummyClassWithDependency::class,
+			[ 'dummy' => $custom_dummy ]
+		);
+		$this->assertInstanceOf( DummyClassWithDependency::class, $with_direct );
+		$this->assertSame( $custom_dummy, $with_direct->get_dummy() );
+
+		$bound_impl  = new DummyClassWithDependency( new DummyClass() );
+		$direct_impl = new DummyClassWithDependency( new DummyClass() );
+		$injector    = ( new SimpleInjector() )
+			->bind( DummyInterface::class, DummyClassWithDependency::class )
+			->bind_argument( RequiredInterfaceConsumer::class, 'dependency', $bound_impl );
+
+		$from_bound_arg = $injector->make( RequiredInterfaceConsumer::class );
+		$this->assertInstanceOf( RequiredInterfaceConsumer::class, $from_bound_arg );
+		$this->assertSame( $bound_impl, $from_bound_arg->dependency );
+
+		$from_direct_arg = $injector->make( RequiredInterfaceConsumer::class, [ 'dependency' => $direct_impl ] );
+		$this->assertInstanceOf( RequiredInterfaceConsumer::class, $from_direct_arg );
+		$this->assertSame( $direct_impl, $from_direct_arg->dependency );
+
+		$explicit_null = ( new SimpleInjector() )
+			->bind( DummyInterface::class, DummyClassWithDependency::class )
+			->bind_argument( OptionalInterfaceConsumer::class, 'dependency', null )
+			->make( OptionalInterfaceConsumer::class );
+		$this->assertInstanceOf( OptionalInterfaceConsumer::class, $explicit_null );
+		$this->assertNull( $explicit_null->dependency );
+	}
+
+	public function test_global_bound_arguments_apply_to_typed_parameters_only_when_type_compatible(): void {
+		$global_impl = new DummyClassWithDependency( new DummyClass() );
+		$injector    = ( new SimpleInjector() )
+			->bind_argument(
+				SimpleInjector::GLOBAL_ARGUMENTS, // @phpstan-ignore argument.type (a sentinel, not a class-string)
+				'dependency',
+				$global_impl
+			)
+			->bind_argument(
+				SimpleInjector::GLOBAL_ARGUMENTS, // @phpstan-ignore argument.type (a sentinel, not a class-string)
+				'dummy',
+				'unrelated-scalar-value'
+			);
+
+		$consumer = $injector->make( RequiredInterfaceConsumer::class );
+		$this->assertInstanceOf( RequiredInterfaceConsumer::class, $consumer );
+		$this->assertSame( $global_impl, $consumer->dependency );
+
+		// Incompatible global scalar must not break an autowired class parameter sharing the name.
+		$autowired = $injector->make( DummyClassWithDependency::class );
+		$this->assertInstanceOf( DummyClassWithDependency::class, $autowired );
+		$this->assertInstanceOf( DummyClass::class, $autowired->get_dummy() );
+	}
+
+	public function test_delegates_receive_resolved_class_injector_and_arguments(): void {
+		$captured = [];
+		$injector = new SimpleInjector();
+		$injector->delegate(
+			DummyInterface::class,
+			static function (
+				string $class_name,
+				Injector $given_injector,
+				array $arguments
+			) use ( &$captured ): DummyInterface {
+				$captured = [
+					'class'     => $class_name,
+					'injector'  => $given_injector,
+					'arguments' => $arguments,
+				];
+				$dummy    = $given_injector->make( DummyClass::class );
+				assert( $dummy instanceof DummyClass );
+
+				return new DummyClassWithDependency( $dummy );
+			}
+		);
+
+		$made = $injector->make( DummyInterface::class, [ 'source' => 'runtime' ] );
+
+		$this->assertInstanceOf( DummyClassWithDependency::class, $made );
+		$this->assertSame( DummyInterface::class, $captured['class'] );
+		$this->assertSame( $injector, $captured['injector'] );
+		$this->assertSame( [ 'source' => 'runtime' ], $captured['arguments'] );
 	}
 
 	/**

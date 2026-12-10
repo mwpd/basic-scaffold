@@ -13,16 +13,31 @@ declare( strict_types=1 );
 
 namespace MWPD\BasicScaffold\Infrastructure\Injector;
 
+use Closure;
 use MWPD\BasicScaffold\Exception\FailedToMakeInstance;
 use MWPD\BasicScaffold\Infrastructure\Injector;
 use MWPD\BasicScaffold\Infrastructure\Instantiator;
 use ReflectionClass;
+use ReflectionFunction;
 use ReflectionNamedType;
 use ReflectionParameter;
 use Throwable;
 
 /**
  * A simplified implementation of a dependency injector.
+ *
+ * @phpstan-type ParameterDescriptor array{
+ *     name: string,
+ *     dependency: class-string|null,
+ *     allows_null: bool,
+ *     parameter: ReflectionParameter
+ * }
+ * @psalm-type ParameterDescriptor array{
+ *     name: string,
+ *     dependency: class-string|null,
+ *     allows_null: bool,
+ *     parameter: ReflectionParameter
+ * }
  */
 final class SimpleInjector implements Injector {
 
@@ -57,6 +72,13 @@ final class SimpleInjector implements Injector {
 	private array $delegates = [];
 
 	/**
+	 * Cached arities of registered delegates, keyed by class name.
+	 *
+	 * @var array<class-string, int>
+	 */
+	private array $delegate_arities = [];
+
+	/**
 	 * Mapping of argument names to values.
 	 *
 	 * @var array<array<string, mixed>>
@@ -82,7 +104,7 @@ final class SimpleInjector implements Injector {
 	/**
 	 * Cached constructor parameter descriptors keyed by declared class name.
 	 *
-	 * @var array<class-string, array<int, array{dependency: class-string|null, parameter: ReflectionParameter}>>
+	 * @var array<class-string, array<int, ParameterDescriptor>>
 	 */
 	private array $constructor_parameters = [];
 
@@ -181,6 +203,7 @@ final class SimpleInjector implements Injector {
 	 */
 	public function delegate( string $interface_or_class, callable $delegation ): Injector {
 		$this->delegates[ $interface_or_class ] = $delegation;
+		unset( $this->delegate_arities[ $interface_or_class ] );
 
 		return $this;
 	}
@@ -222,7 +245,7 @@ final class SimpleInjector implements Injector {
 		}
 
 		if ( $this->has_delegate( $class_name ) ) {
-			$object = $this->make_with_delegate( $class_name );
+			$object = $this->make_with_delegate( $class_name, $arguments );
 		} else {
 			$reflection = $this->get_class_reflection( $class_name );
 			$this->ensure_is_instantiable( $reflection );
@@ -355,14 +378,13 @@ final class SimpleInjector implements Injector {
 			/**
 			 * Mixed return can only be provided directly from PHP 8.0 onwards.
 			 *
-			 * @param array{dependency: class-string|null, parameter: ReflectionParameter} $descriptor Metadata.
+			 * @param ParameterDescriptor $descriptor Cached parameter metadata.
 			 * @return mixed
 			 */
 			fn( array $descriptor ) => $this->resolve_argument(
 				$injection_chain,
 				$class,
-				$descriptor['parameter'],
-				$descriptor['dependency'],
+				$descriptor,
 				$arguments
 			),
 			$parameters
@@ -374,7 +396,7 @@ final class SimpleInjector implements Injector {
 	 *
 	 * @param ReflectionClass $reflection Reflected class to inspect.
 	 * @phpstan-param ReflectionClass<object> $reflection
-	 * @return array<int, array{dependency: class-string|null, parameter: ReflectionParameter}> Cached descriptors.
+	 * @return array<int, ParameterDescriptor> Cached descriptors.
 	 */
 	private function get_constructor_parameters( ReflectionClass $reflection ): array {
 		$class_name = $reflection->getName();
@@ -416,14 +438,45 @@ final class SimpleInjector implements Injector {
 			}
 
 			$descriptors[] = [
-				'dependency' => $dependency,
-				'parameter'  => $parameter,
+				'name'        => $parameter->getName(),
+				'dependency'  => $dependency,
+				'allows_null' => $parameter->allowsNull(),
+				'parameter'   => $parameter,
 			];
 		}
 
 		$this->constructor_parameters[ $class_name ] = $descriptors;
 
 		return $descriptors;
+	}
+
+	/**
+	 * Check whether an interface or class has explicit injector configuration.
+	 *
+	 * @param class-string $interface_or_class Interface or class name to check.
+	 * @return bool Whether a binding, delegate, or shared entry exists.
+	 */
+	private function is_configured( string $interface_or_class ): bool {
+		return \array_key_exists( $interface_or_class, $this->mappings )
+			|| \array_key_exists( $interface_or_class, $this->delegates )
+			|| \array_key_exists( $interface_or_class, $this->shared_instances );
+	}
+
+	/**
+	 * Check whether a reflected class is instantiable, caching the result.
+	 *
+	 * @param ReflectionClass $reflection Reflected class to check.
+	 * @phpstan-param ReflectionClass<object> $reflection
+	 * @return bool Whether the reflected class can be instantiated directly.
+	 */
+	private function is_instantiable( ReflectionClass $reflection ): bool {
+		$class_name = $reflection->getName();
+
+		if ( ! \array_key_exists( $class_name, $this->instantiable_classes ) ) {
+			$this->instantiable_classes[ $class_name ] = $reflection->isInstantiable();
+		}
+
+		return $this->instantiable_classes[ $class_name ];
 	}
 
 	/**
@@ -434,40 +487,47 @@ final class SimpleInjector implements Injector {
 	 * @throws FailedToMakeInstance If the interface could not be resolved.
 	 */
 	private function ensure_is_instantiable( ReflectionClass $reflection ): void {
-		$class_name = $reflection->getName();
-
-		if ( ! \array_key_exists( $class_name, $this->instantiable_classes ) ) {
-			$this->instantiable_classes[ $class_name ] = $reflection->isInstantiable();
-		}
-
-		if ( ! $this->instantiable_classes[ $class_name ] ) {
-			throw FailedToMakeInstance::for_unresolved_interface( $class_name );
+		if ( ! $this->is_instantiable( $reflection ) ) {
+			throw FailedToMakeInstance::for_unresolved_interface( $reflection->getName() );
 		}
 	}
 
 	/**
 	 * Resolve a given reflected argument.
 	 *
+	 * Precedence for single class/interface typed parameters:
+	 *  1. Direct arguments passed to make().
+	 *  2. Class-specific arguments configured via bind_argument().
+	 *  3. Global arguments configured via bind_argument( GLOBAL_ARGUMENTS, ... )
+	 *     when compatible with the parameter's declared type.
+	 *  4. Configured bindings, delegations, or shared entries (propagating any
+	 *     failure without substituting a default).
+	 *  5. Autowiring for instantiable concrete classes.
+	 *  6. The parameter's declared default value when an unconfigured type is
+	 *     not instantiable (interface or abstract class), honoring poka-yoke
+	 *     defaults (design principle 3).
+	 *
 	 * @param InjectionChain       $injection_chain Injection chain to track
 	 *                                              resolutions.
 	 * @param class-string         $class_name      Name of the class to
 	 *                                              resolve the arguments for.
-	 * @param ReflectionParameter  $parameter       Parameter to resolve.
-	 * @param class-string|null    $dependency      Single non-builtin class or
-	 *                                              interface type, or null for
-	 *                                              name-based resolution.
+	 * @param array                $descriptor      Cached parameter metadata.
 	 * @param array<string, mixed> $arguments       Associative array of
 	 *                                              directly provided
 	 *                                              arguments.
+	 * @phpstan-param ParameterDescriptor $descriptor
+	 * @psalm-param ParameterDescriptor $descriptor
 	 * @return mixed Resolved value of the argument.
 	 */
 	private function resolve_argument(
 		InjectionChain $injection_chain,
 		string $class_name,
-		ReflectionParameter $parameter,
-		?string $dependency,
+		array $descriptor,
 		array $arguments
 	) {
+		$dependency = $descriptor['dependency'];
+		$parameter  = $descriptor['parameter'];
+
 		if ( null === $dependency ) {
 			return $this->resolve_argument_by_name(
 				$class_name,
@@ -476,7 +536,77 @@ final class SimpleInjector implements Injector {
 			);
 		}
 
+		$name = $descriptor['name'];
+
+		// 1. Direct arguments passed to make().
+		if ( \array_key_exists( $name, $arguments ) ) {
+			return $arguments[ $name ];
+		}
+
+		// 2. Class-specific bound arguments.
+		if ( \array_key_exists( $class_name, $this->argument_mappings )
+			&& \array_key_exists( $name, $this->argument_mappings[ $class_name ] ) ) {
+			return $this->argument_mappings[ $class_name ][ $name ];
+		}
+
+		// 3. Type-compatible global bound arguments.
+		if ( \array_key_exists( $name, $this->argument_mappings[ self::GLOBAL_ARGUMENTS ] ) ) {
+			$global_value = $this->argument_mappings[ self::GLOBAL_ARGUMENTS ][ $name ];
+
+			if (
+				( \is_object( $global_value ) && $global_value instanceof $dependency )
+				|| ( null === $global_value && $descriptor['allows_null'] )
+			) {
+				return $global_value;
+			}
+		}
+
+		// 4-6. Explicit configuration always resolves via make_dependency() so
+		// broken configuration fails loudly. Only an unconfigured, non-instantiable
+		// type (an interface or abstract class) may use its declared default.
+		if ( ! $this->is_configured( $dependency ) ) {
+			$reflection = $this->get_class_reflection( $dependency );
+
+			if ( ! $this->is_instantiable( $reflection ) ) {
+				return $this->resolve_default_or_fail_interface(
+					$class_name,
+					$dependency,
+					$parameter
+				);
+			}
+		}
+
 		return $this->make_dependency( $injection_chain, $dependency );
+	}
+
+	/**
+	 * Return the declared default for an unconfigured non-instantiable parameter,
+	 * or throw the unresolved-interface exception when the parameter is required.
+	 *
+	 * @param class-string        $class_name Class whose constructor parameter is resolved.
+	 * @param class-string        $dependency Non-instantiable interface or abstract class.
+	 * @param ReflectionParameter $parameter  Reflected parameter.
+	 * @return mixed Parameter default value.
+	 * @throws FailedToMakeInstance If the parameter has no default or reading it fails.
+	 */
+	private function resolve_default_or_fail_interface(
+		string $class_name,
+		string $dependency,
+		ReflectionParameter $parameter
+	) {
+		try {
+			if ( $parameter->isDefaultValueAvailable() ) {
+				return $parameter->getDefaultValue();
+			}
+		} catch ( Throwable $throwable ) {
+			throw FailedToMakeInstance::for_unresolved_argument(
+				$parameter->getName(),
+				$class_name,
+				$throwable
+			);
+		}
+
+		throw FailedToMakeInstance::for_unresolved_interface( $dependency );
 	}
 
 	/**
@@ -553,24 +683,58 @@ final class SimpleInjector implements Injector {
 	/**
 	 * Make an object instance through the delegate of a given class.
 	 *
+	 * The delegate receives the resolved class name, this injector (for
+	 * compositional construction), and any direct arguments passed to make().
+	 * Callables accepting fewer parameters ignore the trailing arguments.
+	 *
 	 * The delegate is configuration from outside, so what it returns is
 	 * checked: whoever asked for the class relies on getting an instance of it
 	 * (principle 9).
 	 *
-	 * @param class-string $class_name Class to make an object instance out of.
+	 * @param class-string         $class_name Class to make an object instance out of.
+	 * @param array<string, mixed> $arguments  Optional. Additional arguments passed to make().
 	 * @return object Instance of the class.
 	 * @throws FailedToMakeInstance If the delegate returns no instance of the
 	 *                              class.
 	 */
-	private function make_with_delegate( string $class_name ): object {
+	private function make_with_delegate( string $class_name, array $arguments = [] ): object {
 		$delegate = $this->get_delegate( $class_name );
-		$object   = $delegate( $class_name );
+		$arity    = $this->get_delegate_arity( $class_name, $delegate );
+
+		if ( $arity >= 3 ) {
+			$object = $delegate( $class_name, $this, $arguments );
+		} elseif ( 2 === $arity ) {
+			$object = $delegate( $class_name, $this );
+		} else {
+			$object = $delegate( $class_name );
+		}
 
 		if ( ! $object instanceof $class_name ) {
 			throw FailedToMakeInstance::for_invalid_delegate_result( $class_name, $object );
 		}
 
 		return $object;
+	}
+
+	/**
+	 * Inspect and cache how many parameters a delegate accepts so 0/1-argument
+	 * callables and mocked functions still receive only the class name while
+	 * 2/3-argument delegates receive the injector and direct arguments.
+	 *
+	 * @param class-string $class_name Class the delegate is registered for.
+	 * @param callable     $delegate   Delegate callable.
+	 * @return int Effective parameter count (3 for variadic callables).
+	 */
+	private function get_delegate_arity( string $class_name, callable $delegate ): int {
+		if ( \array_key_exists( $class_name, $this->delegate_arities ) ) {
+			return $this->delegate_arities[ $class_name ];
+		}
+
+		$reflection                            = new ReflectionFunction( Closure::fromCallable( $delegate ) );
+		$arity                                 = $reflection->isVariadic() ? 3 : $reflection->getNumberOfParameters();
+		$this->delegate_arities[ $class_name ] = $arity;
+
+		return $arity;
 	}
 
 	/**

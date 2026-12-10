@@ -113,6 +113,13 @@ final class ScaffoldScriptTest extends TestCase {
 		$this->assertFileDoesNotExist( $root . '/widget-engine.php' );
 	}
 
+	/**
+	 * Run in a separate process so the scaffolded copy's classes do not remain
+	 * loaded in the main PHPUnit process.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
 	public function test_scaffolding_a_copy_passes_autoloader_and_architecture_checks(): void {
 		$this->require_unscaffolded_template();
 		$copy   = $this->copy_repository();
@@ -189,6 +196,13 @@ final class ScaffoldScriptTest extends TestCase {
 		$this->assertSame( 1, $rerun_code, $rerun_output );
 	}
 
+	/**
+	 * Run in a separate process so the stripped copy's classes do not remain
+	 * loaded in the main PHPUnit process.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
 	public function test_strip_samples_removes_sample_code_while_keeping_checks_green(): void {
 		$this->require_unscaffolded_template();
 		$copy = $this->copy_repository();
