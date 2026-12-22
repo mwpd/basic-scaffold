@@ -134,11 +134,7 @@ final class Autoloader {
 			}
 
 			// Remove namespace root level to correspond with root filesystem.
-			$filename = \str_replace(
-				$namespace[ self::ROOT ],
-				'',
-				$class_string
-			);
+			$filename = \substr( $class_string, \strlen( $namespace[ self::ROOT ] ) );
 
 			// Remove a leading backslash from the class name.
 			$filename = $this->remove_leading_backslash( $filename );
@@ -175,6 +171,7 @@ final class Autoloader {
 				 * @psalm-suppress UnresolvableInclude
 				 */
 				require $filepath;
+				return;
 			}
 		}
 	}
@@ -222,6 +219,6 @@ final class Autoloader {
 	 * @return string Modified path.
 	 */
 	private function ensure_trailing_slash( string $path ): string {
-		return \rtrim( $path, '/' ) . '/';
+		return \rtrim( $path, '/\\' ) . '/';
 	}
 }

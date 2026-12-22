@@ -133,6 +133,41 @@ final class AutoloaderTest extends TestCase {
 		$this->assertTrue( class_exists( $second, false ) );
 	}
 
+	public function test_it_preserves_a_repeated_root_in_the_relative_namespace(): void {
+		$namespace = $this->repository->get_namespace();
+		$class     = $this->write_class( str_replace( '\\', '/', $namespace ) . '/Example.php', $namespace, 'Example' );
+		$this->autoloader->add_namespace( $namespace, $this->repository->get_root() );
+
+		$this->autoloader->autoload( $class );
+
+		$this->assertTrue( class_exists( $class, false ) );
+	}
+
+	public function test_it_stops_after_the_first_readable_mapping(): void {
+		$class  = $this->write_class( 'first/Nested/Example.php', 'Nested', 'Example' );
+		$second = $this->write_class( 'second/Example.php', 'Nested', 'SecondMappingMarker' );
+		$this->autoloader
+			->add_namespace( $this->repository->get_namespace(), $this->repository->get_root() . '/first' )
+			->add_namespace(
+				$this->repository->get_namespace() . '\\Nested',
+				$this->repository->get_root() . '/second'
+			);
+
+		$this->autoloader->autoload( $class );
+
+		$this->assertTrue( class_exists( $class, false ) );
+		$this->assertFalse( class_exists( $second, false ) );
+	}
+
+	public function test_it_normalizes_trailing_backslashes_in_the_base_directory(): void {
+		$class = $this->write_class( 'Example.php', '', 'Example' );
+		$this->autoloader->add_namespace( $this->repository->get_namespace(), $this->repository->get_root() . '\\\\' );
+
+		$this->autoloader->autoload( $class );
+
+		$this->assertTrue( class_exists( $class, false ) );
+	}
+
 	public function test_it_silently_ignores_unknown_classes_and_unmapped_namespaces(): void {
 		$this->write_class( 'Example.php', '', 'Example' );
 		$this->autoloader->add_namespace( $this->repository->get_namespace(), $this->repository->get_root() );
